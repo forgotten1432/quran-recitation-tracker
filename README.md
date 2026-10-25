@@ -17,7 +17,26 @@ Tarayıcıda http://127.0.0.1:8000 adresini açın. Sure ve ayet aralığını s
 
 ## Mobil kullanım
 
-Arayüz telefon ekranına göre düzenlenmiştir ve PWA olarak ana ekrana kurulabilir. Uygulamayı kurmak ve telefon mikrofonunu kullanmak için HTTPS adresinden açılmalıdır. iPhone/iPad'de Safari paylaş menüsünden “Ana Ekrana Ekle”; Android'de Chrome menüsünden “Uygulamayı yükle” seçin.
+Android için modelin uygulamaya gömüldüğü, internet ve sunucu istemeyen yerel APK da bulunur. Web PWA seçeneği ayrıca kullanılabilir; mikrofon için HTTPS gerekir.
+
+### Android APK oluşturma
+
+Android Studio, Android SDK, NDK `26.1.10909125`, JDK 17 veya üstü ve Python 3.11+ gerekir. Model kaynak dosyası Git'e eklenmez; derleme öncesinde yerel olarak çevrilir.
+
+```bash
+git clone --recurse-submodules https://github.com/forgotten1432/quran-recitation-tracker.git
+cd quran-recitation-tracker
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python scripts/prepare_android_model.py
+cd android
+./gradlew assembleDebug
+```
+
+Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`. Kişisel kurulum için optimize edilmiş release APK: `android/app/build/outputs/apk/release/app-release.apk`. Uygulama Android 8+ ve 64 bit ARM telefonlar için derlenir. Model dosyası yaklaşık 465 MB'dır; release APK yaklaşık 472 MB olur. İlk açılışta model cihaz belleğine yüklenir. 6 GB veya üzeri RAM önerilir. Uygulama tam harekeli Tanzil metnini ve ASR modelini cihazda tutar; ses sunucuya gönderilmez.
+
+Kullanımda sure ve ayet aralığını seç, okunacak ayeti seç, mikrofon iznini ver, ayeti okuyup kaydı bitir. Model ayet kaydı tamamlandıktan sonra kelime ve hareke karşılaştırmasını gösterir. Bu, anlık fonem hizalaması veya tecvid/mahreç değerlendirmesi değildir. Tanıma sonucu model tahminidir; özellikle farklı okuyuşlarda yanlış renkler oluşabilir. Sessizlik olarak algılanan kayıtlar karşılaştırmaya alınmaz.
 
 `http://127.0.0.1:8000` yalnızca sunucunun çalıştığı bilgisayarda erişilir. Telefonda kullanmak için bu uygulamayı HTTPS sağlayan bir sunucuda yayınlayın ve o HTTPS adresini telefonda açın. Telefon ile bilgisayar arasındaki düz HTTP bağlantısı mikrofon izni vermez.
 
@@ -35,18 +54,12 @@ Hugging Face ASR ağırlıkları sunucuya indirilir ve kalıcı volume'de tutulu
 
 ## Veri
 
-Uygulama ilk açılışta Fatiha'nın yedi ayetlik örnek metnini içerir. Tam metni yerel olarak eklemek için Tanzil'in indirme sayfasından Uthmani veya harekeli Imlaei metnini indirin:
-
-1. Tanzil sure|ayet|metin satır biçimini `data/quran-uthmani.txt` olarak kaydedin.
-2. `python scripts/import_tanzil.py` komutunu çalıştırın.
-3. Uygulama `data/quran.json` dosyasını kullanır.
-
-Tanzil metnini değiştirmeyin. Kaynağı ve lisans bildirimini uygulamada koruyun; https://tanzil.net/docs/Text_License
+`data/quran-uthmani.txt` ve `data/quran.json`, Tanzil'in tam harekeli Uthmani metnini içerir (6.236 ayet). Kaynak metin değiştirilmemiştir; Tanzil telif ve lisans bildirimi `data/TANZIL_LICENSE.txt` dosyasında ve Android varlıklarında yer alır. Kaynak ve güncel koşullar: https://tanzil.net/docs/Text_License
 
 ## Canlı ASR
 
 WebSocket `/ws/recite` 16 kHz mono PCM16 little-endian bayt parçaları alır. `app/asr.py`, ilk ses geldiğinde `NightPrince/stt-arabic-whisper-finetuned-diactires` modelini Hugging Face üzerinden indirip yerel olarak yükler. Modelin cache dizini `data/hf_cache` olur (yaklaşık yüzlerce MB indirme ve ilk yüklemede bekleme gerekir). Modeli değiştirmek için `QURAN_ASR_MODEL` ortam değişkenini kullanın.
 
-Bu Whisper Small modeli Kur’an kıraati üzerinde fine-tune edilmiştir ve harekeli Arapça çıktı hedefler. Model kartındaki değerlendirme sınırlı test örneklerine ve eğitimdeki okuyuculara bağlıdır; başka okuyucularda hata artabilir. Bu nedenle ASR sonucu, referans Mushaf karşılaştırmasına yardımcı olur; kesin değerlendirme değildir. Kaynak: https://huggingface.co/NightPrince/stt-arabic-whisper-finetuned-diactires.
+Bu Whisper Small modeli Kur’an kıraati üzerinde fine-tune edilmiştir ve harekeli Arapça çıktı hedefler. Android APK için model, Apache-2.0 lisanslı kaynak ağırlıklardan whisper.cpp FP16 biçimine aktarılır. Kaynak ve lisans: https://huggingface.co/NightPrince/stt-arabic-whisper-finetuned-diactires. Model kartındaki küçük, sınırlı okuyucu testlerinde bile farklı okuyuşlarda hata artmıştır. ASR sonucu kesin değerlendirme değildir; renkler model transkripsiyonunu Mushaf ile karşılaştırır.
 
 Whisper, 30 saniyeye kadar kısa ses pencerelerinde çalışır. Genel Arapça ASR çıktısına otomatik hareke eklenmez; bu, gerçek hareke hatasını gizleyebilir. Arayüz ve motor tecvid, med süresi, mahreç veya akustik puanlama yapmaz.

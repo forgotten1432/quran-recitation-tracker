@@ -2,3 +2,9 @@ __pycache__/
 *.py[cod]
 .venv/
 data/hf_cache/
+android/.gradle/
+android/local.properties
+android/app/build/
+android/lib/build/
+android/app/src/main/assets/models/*.bin
+android/app/src/main/assets/models/*.gguf
