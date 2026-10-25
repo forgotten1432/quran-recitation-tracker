@@ -21,12 +21,6 @@ Arayüz telefon ekranına göre düzenlenmiştir ve PWA olarak ana ekrana kurula
 
 `http://127.0.0.1:8000` yalnızca sunucunun çalıştığı bilgisayarda erişilir. Telefonda kullanmak için bu uygulamayı HTTPS sağlayan bir sunucuda yayınlayın ve o HTTPS adresini telefonda açın. Telefon ile bilgisayar arasındaki düz HTTP bağlantısı mikrofon izni vermez.
 
-## Mobil kullanım
-
-Arayüz telefon ekranına göre düzenlenmiştir ve PWA olarak ana ekrana kurulabilir. Kurulum ve telefon mikrofonu için uygulama HTTPS adresinden açılmalıdır. iPhone/iPad'de Safari paylaş menüsünden “Ana Ekrana Ekle”; Android'de Chrome menüsünden “Uygulamayı yükle” seçin.
-
-`http://127.0.0.1:8000` yalnızca sunucunun çalıştığı bilgisayarda erişilir. Telefonda kullanmak için bu uygulamayı HTTPS sağlayan bir sunucuda yayınlayın ve HTTPS adresini telefonda açın. Telefon ile bilgisayar arasındaki düz HTTP bağlantısı mikrofon izni vermez.
-
 ## Veri
 
 Uygulama ilk açılışta Fatiha'nın yedi ayetlik örnek metnini içerir. Tam metni yerel olarak eklemek için Tanzil'in indirme sayfasından Uthmani veya harekeli Imlaei metnini indirin:
