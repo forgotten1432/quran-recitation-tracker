@@ -1,21 +1,13 @@
 package com.whispercppdemo.ui.main
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
@@ -25,19 +17,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.core.content.ContextCompat
-import com.whispercpp.whisper.WordFeedback
 import com.whispercpp.whisper.WordStatus
 
 private val green = Color(0xFF16734A)
@@ -49,6 +31,11 @@ private val muted = Color(0xFF7B8381)
 @Composable
 fun MainScreen(viewModel: MainScreenViewModel) {
     val context = LocalContext.current
+    val selectedVerse = viewModel.selectedVerses.firstOrNull { it.ayah == viewModel.currentAyah }
+    val feedback = selectedVerse?.let(viewModel::feedbackFor).orEmpty()
+    val readWordCount = feedback.count { it.status == WordStatus.CORRECT || it.status == WordStatus.HARAKA_ERROR || it.status == WordStatus.EXTRA }
+    val wordErrorCount = feedback.count { it.status == WordStatus.MISSING || it.status == WordStatus.EXTRA }
+    val harakaErrorCount = feedback.count { it.status == WordStatus.HARAKA_ERROR }
     val microphonePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -104,49 +91,39 @@ fun MainScreen(viewModel: MainScreenViewModel) {
                         modifier = Modifier.height(54.dp)
                     ) { Text("Yeniden") }
                 }
-                if (viewModel.transcript.isNotBlank()) {
-                    Text("Tanıma çıktısı", style = MaterialTheme.typography.labelMedium, color = muted)
-                    Text(
-                        viewModel.transcript,
-                        modifier = Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp),
-                        fontSize = 18.sp,
-                        textAlign = TextAlign.Right,
-                        color = Color(0xFF33413B)
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LegendDot(green); Text("Doğru", style = MaterialTheme.typography.labelSmall)
-                    LegendDot(amber); Text("Hareke", style = MaterialTheme.typography.labelSmall)
-                    LegendDot(red); Text("Kelime", style = MaterialTheme.typography.labelSmall)
-                    LegendDot(muted); Text("Bekliyor", style = MaterialTheme.typography.labelSmall)
-                }
             }
 
             if (!viewModel.modelReady) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(18.dp)
                 ) {
-                    items(viewModel.selectedVerses, key = { "${it.surah}:${it.ayah}" }) { verse ->
-                        VerseCard(
-                            verse = verse,
-                            feedback = viewModel.feedbackFor(verse),
-                            selected = verse.ayah == viewModel.currentAyah,
-                            onClick = { viewModel.selectCurrentAyah(verse.ayah) }
-                        )
-                    }
-                    item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Ezber modu", style = MaterialTheme.typography.titleLarge, color = green, fontWeight = FontWeight.SemiBold)
+                        Text("Ayet metni ekranda gösterilmez", style = MaterialTheme.typography.bodyMedium, color = muted)
+                        Divider()
                         Text(
-                            "Kur’an metni © 2007–2021 Tanzil Project · CC BY 3.0 · Lisans ve kaynak",
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://tanzil.net/docs/Text_License")))
-                            }.padding(vertical = 8.dp),
-                            color = muted,
-                            style = MaterialTheme.typography.labelSmall,
-                            textAlign = TextAlign.Center
+                            "${viewModel.selectedSurah}. sure · ${viewModel.currentAyah}. ayet",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFF37443F)
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MetricCard("Okunan", readWordCount.toString(), green, Modifier.weight(1f))
+                            MetricCard("Kelime farkı", wordErrorCount.toString(), red, Modifier.weight(1f))
+                            MetricCard("Hareke farkı", harakaErrorCount.toString(), amber, Modifier.weight(1f))
+                        }
+                        Text(
+                            if (viewModel.isRecording) "Okumaya devam et; değerlendirme canlı güncellenir."
+                            else "Sure ve ayet aralığını seçip okumayı başlat.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted
                         )
                     }
                 }
@@ -215,77 +192,13 @@ private fun StatusPanel(status: String, ready: Boolean, recording: Boolean, busy
 }
 
 @Composable
-private fun LegendDot(color: Color) {
-    Box(Modifier.size(7.dp).background(color, CircleShape))
-}
-
-@Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun VerseCard(verse: QuranVerse, feedback: List<WordFeedback>, selected: Boolean, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFFEFF5EF) else Color.White),
-        border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF96B7A5)) else null
+private fun MetricCard(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier.background(Color(0xFFF7F7F3), RoundedCornerShape(12.dp)).padding(vertical = 12.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${verse.surah} : ${verse.ayah}", color = muted, style = MaterialTheme.typography.labelMedium)
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                val words = if (feedback.isEmpty()) verse.words.map { WordFeedback(WordStatus.MISSING, it, null) } else feedback
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.Start),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    words.forEach { word ->
-                        val display = word.reference ?: word.heard.orEmpty()
-                        val color = when {
-                            feedback.isEmpty() -> muted
-                            word.status == WordStatus.PENDING -> muted
-                            word.status == WordStatus.CORRECT -> green
-                            word.status == WordStatus.HARAKA_ERROR -> green
-                            else -> red
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                buildWordText(display, word.harakaDifferences, color),
-                                fontSize = 27.sp,
-                                fontFamily = FontFamily.Serif,
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.headlineSmall.copy(textDirection = TextDirection.ContentOrRtl)
-                            )
-                            if (word.status == WordStatus.HARAKA_ERROR && word.heard != null) {
-                                Text("duyulan: ${word.heard}", style = MaterialTheme.typography.labelSmall, color = amber, fontSize = 9.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Text(value, color = color, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Text(label, color = muted, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
-
-private fun buildWordText(word: String, badLetters: Set<Int>, color: Color): AnnotatedString = buildAnnotatedString {
-    var index = 0
-    var letterIndex = -1
-    while (index < word.length) {
-        val start = index
-        val first = word.codePointAt(index)
-        index += Character.charCount(first)
-        if (!isMark(first)) letterIndex++
-        while (index < word.length) {
-            val next = word.codePointAt(index)
-            if (!isMark(next)) break
-            index += Character.charCount(next)
-        }
-        val piece = word.substring(start, index)
-        val pieceColor = if (letterIndex in badLetters) amber else color
-        pushStyle(SpanStyle(color = pieceColor, fontWeight = FontWeight.Medium))
-        append(piece)
-        pop()
-    }
-}
-
-private fun isMark(codePoint: Int): Boolean =
-    Character.getType(codePoint) == Character.NON_SPACING_MARK.toInt() ||
-        Character.getType(codePoint) == Character.COMBINING_SPACING_MARK.toInt()
