@@ -42,6 +42,20 @@ function compare(text=$('transcript').value) {
   if (!socket || socket.readyState!==WebSocket.OPEN) return;
   socket.send(JSON.stringify({type:'demo',text,verses:selected()}));
 }
+async function initializeApp() {
+  const response = await fetch('/api/session');
+  const state = await response.json();
+  if (!state.authenticated) { $('authGate').hidden=false; return; }
+  $('authGate').hidden=true; openSocket(); await loadVerses();
+}
+$('loginForm').addEventListener('submit', async (event)=>{
+  event.preventDefault(); $('authError').textContent='';
+  try {
+    const response=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('appPassword').value})});
+    if(!response.ok) { const error=await response.json(); throw new Error(error.detail||'Giriş başarısız.'); }
+    $('appPassword').value=''; await initializeApp();
+  } catch(error) { $('authError').textContent=error.message; }
+});
 $('load').onclick=loadVerses;
 $('compareBtn').onclick=()=>compare();
 $('startBtn').onclick=async()=>{
@@ -69,5 +83,5 @@ $('stopBtn').onclick=()=>{
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} if(audioContext){audioContext.close();audioContext=null;}
   $('startBtn').disabled=false; $('stopBtn').disabled=true; $('micHint').textContent='Okuma durduruldu';
 };
-openSocket(); loadVerses();
+initializeApp().catch(()=>{showConnection('Sunucuya bağlanılamadı');});
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(()=>{});

@@ -1,0 +1,4 @@
+{$QURAN_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy quran-app:8000
+}

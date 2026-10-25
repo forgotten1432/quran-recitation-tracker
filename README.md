@@ -21,6 +21,18 @@ Arayüz telefon ekranına göre düzenlenmiştir ve PWA olarak ana ekrana kurula
 
 `http://127.0.0.1:8000` yalnızca sunucunun çalıştığı bilgisayarda erişilir. Telefonda kullanmak için bu uygulamayı HTTPS sağlayan bir sunucuda yayınlayın ve o HTTPS adresini telefonda açın. Telefon ile bilgisayar arasındaki düz HTTP bağlantısı mikrofon izni vermez.
 
+## Oracle Cloud kurulumu
+
+Aşağıdaki Docker kurulumu FastAPI, WebSocket, ASR modeli ve mobil PWA'yı tek HTTPS alan adında çalıştırır. Model ağırlıkları kalıcı Docker volume'ünde tutulur; ilk ASR kullanımında yaklaşık 1 GB indirme yapılır. 4 CPU / 24 GB RAM bu model için yeterli kaynak sağlar.
+
+1. Alan adının A kaydını Oracle sunucusunun genel IPv4 adresine yönlendirin.
+2. Oracle NSG/Security List ve sunucu güvenlik duvarında TCP 80 ve 443'e izin verin. SSH erişimini yalnızca kendi IP adresinizle sınırlandırın.
+3. Ubuntu sunucuda Docker Engine ve Docker Compose eklentisini kurun; özel GitHub deposunu sunucuya klonlayın.
+4. Proje klasöründe `cp .env.example .env` çalıştırın. `.env` içinde `QURAN_DOMAIN` değerini kendi alan adınızla değiştirin; `APP_PASSWORD` için uzun ve tahmin edilmesi zor bir parola, `APP_SESSION_SECRET` için `openssl rand -hex 32` çıktısı kullanın. `.env` dosyasını GitHub'a göndermeyin.
+5. `docker compose up -d --build` komutunu çalıştırın. Caddy TLS sertifikasını otomatik alır; siteyi `https://QURAN_DOMAIN` üzerinden açın.
+
+Hugging Face ASR ağırlıkları sunucuya indirilir ve kalıcı volume'de tutulur. Uygulama parola ile korunur; giriş oturumu güvenli, HTTP-only cookie kullanır. Sunucu güncellemeleri için yeni Git commit'inden sonra `docker compose up -d --build` çalıştırın.
+
 ## Veri
 
 Uygulama ilk açılışta Fatiha'nın yedi ayetlik örnek metnini içerir. Tam metni yerel olarak eklemek için Tanzil'in indirme sayfasından Uthmani veya harekeli Imlaei metnini indirin:
