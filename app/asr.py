@@ -28,7 +28,7 @@ class WhisperQuranASR:
         try:
             import numpy as np
             import torch
-            from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+            from transformers import WhisperForConditionalGeneration, WhisperProcessor
         except ImportError as exc:
             raise RuntimeError("ASR paketleri kurulu değil. Sunucuyu yeniden başlatmadan önce: pip install -r requirements.txt") from exc
         self.torch, self.np = torch, np
@@ -37,8 +37,8 @@ class WhisperQuranASR:
         model_cache = Path(os.environ["HF_HOME"]) / "hub" / f"models--{MODEL_ID.replace('/', '--')}" / "snapshots"
         cached_weights = next(model_cache.glob("*/model.safetensors"), None)
         source = str(cached_weights.parent) if cached_weights else MODEL_ID
-        self.processor = AutoProcessor.from_pretrained(source, local_files_only=cached_weights is not None)
-        self.model = AutoModelForSpeechSeq2Seq.from_pretrained(
+        self.processor = WhisperProcessor.from_pretrained(source, local_files_only=cached_weights is not None)
+        self.model = WhisperForConditionalGeneration.from_pretrained(
             source, dtype=dtype, local_files_only=cached_weights is not None
         ).to(self.device).eval()
 
@@ -51,9 +51,11 @@ class WhisperQuranASR:
                 return ""
             inputs = self.processor(audio, sampling_rate=sample_rate, return_tensors="pt")
             features = inputs.input_features.to(device=self.device, dtype=next(self.model.parameters()).dtype)
-            prompt = self.processor.get_decoder_prompt_ids(language="ar", task="transcribe")
             with self.torch.inference_mode():
-                ids = self.model.generate(features, forced_decoder_ids=prompt, max_new_tokens=444)
+                # This checkpoint documents the Whisper `language`/`task` generation
+                # arguments. Supplying forced_decoder_ids plus a long token cap can
+                # bypass its saved generation settings and produce repeated junk tokens.
+                ids = self.model.generate(features, language="arabic", task="transcribe")
             return self.processor.batch_decode(ids, skip_special_tokens=True)[0].strip()
 
     async def transcribe(self, pcm16: bytes, sample_rate: int = 16000) -> str:

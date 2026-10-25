@@ -34,7 +34,7 @@ cd android
 ./gradlew assembleDebug
 ```
 
-Sürüm APK'sı: `android/app/build/outputs/apk/release/quran-recitation-tracker-v0.1.1.apk`. Uygulama Android 8+ ve 64 bit ARM telefonlar için derlenir. Model dosyası yaklaşık 465 MB'dır; release APK yaklaşık 472 MB olur. İlk açılışta model cihaz belleğine yüklenir. 6 GB veya üzeri RAM önerilir. Uygulama tam harekeli Tanzil metnini ve ASR modelini cihazda tutar; ses sunucuya gönderilmez.
+Sürüm APK'sı: `android/app/build/outputs/apk/release/quran-recitation-tracker-v0.1.2.apk`. Uygulama Android 8+ ve 64 bit ARM telefonlar için derlenir. Model dosyası yaklaşık 465 MB'dır; release APK yaklaşık 472 MB olur. İlk açılışta model cihaz belleğine yüklenir. 6 GB veya üzeri RAM önerilir. Uygulama tam harekeli Tanzil metnini ve ASR modelini cihazda tutar; ses sunucuya gönderilmez.
 
 Ezber modu ayet metnini ve tanınan Arapça transkripti ekranda göstermez; yalnızca okuma ve kelime/hareke farkı sayılarını verir. Sure ve ayet aralığını seç, mikrofon iznini ver. Okurken uygulama yaklaşık her 3 saniyede bir o ana kadar biriken sesi yeniden çözümler ve sonuç sayaçlarını günceller. Durdurunca son bir tam karşılaştırma yapılır ve henüz okunmayan kelimeler atlama olarak işaretlenir. Bu, düşük gecikmeli fonem akışı değildir: Whisper her güncellemede sesin başından itibaren yeniden çözümleme yapar, bu nedenle telefonun hızına göre uyarılar birkaç saniye gecikebilir ve geçici ASR hataları sayıları kısa süreli değiştirebilir. Tanıma sonucu model tahminidir; farklı okuyuşlarda yanlış sonuçlar oluşabilir. Tecvid, mahreç veya akustik puanlama yapılmaz.
 

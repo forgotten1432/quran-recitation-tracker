@@ -220,7 +220,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             val feedback = compareQuranWords(verse.words, spoken.split(Regex("\\s+")), markUnheardTailMissing = final)
             results[verseKey(verse)] = feedback
             val foundHaraka = feedback.any { it.status == com.whispercpp.whisper.WordStatus.HARAKA_ERROR }
-            val foundWordError = feedback.any { it.status == com.whispercpp.whisper.WordStatus.MISSING || it.status == com.whispercpp.whisper.WordStatus.EXTRA }
+            val foundWordError = feedback.any {
+                it.status == com.whispercpp.whisper.WordStatus.MISSING ||
+                    it.status == com.whispercpp.whisper.WordStatus.EXTRA ||
+                    it.status == com.whispercpp.whisper.WordStatus.WRONG_WORD
+            }
             status = when {
                 final && !foundHaraka && !foundWordError -> "Ayet tamamlandı · okuyuş doğru görünüyor."
                 foundHaraka -> "Hareke farkı algılandı · turuncu işaretli kelimeyi kontrol et."

@@ -33,8 +33,13 @@ fun MainScreen(viewModel: MainScreenViewModel) {
     val context = LocalContext.current
     val selectedVerse = viewModel.selectedVerses.firstOrNull { it.ayah == viewModel.currentAyah }
     val feedback = selectedVerse?.let(viewModel::feedbackFor).orEmpty()
-    val readWordCount = feedback.count { it.status == WordStatus.CORRECT || it.status == WordStatus.HARAKA_ERROR || it.status == WordStatus.EXTRA }
-    val wordErrorCount = feedback.count { it.status == WordStatus.MISSING || it.status == WordStatus.EXTRA }
+    val readWordCount = feedback.count {
+        it.status == WordStatus.CORRECT || it.status == WordStatus.HARAKA_ERROR ||
+            it.status == WordStatus.WRONG_WORD || it.status == WordStatus.EXTRA
+    }
+    val wordErrorCount = feedback.count {
+        it.status == WordStatus.MISSING || it.status == WordStatus.EXTRA || it.status == WordStatus.WRONG_WORD
+    }
     val harakaErrorCount = feedback.count { it.status == WordStatus.HARAKA_ERROR }
     val microphonePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
