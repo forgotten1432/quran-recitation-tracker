@@ -11,15 +11,14 @@ import androidx.lifecycle.viewModelScope
 import com.whispercpp.whisper.WhisperContext
 import com.whispercpp.whisper.WordFeedback
 import com.whispercpp.whisper.compareQuranWords
-import com.whispercppdemo.media.decodeWaveFile
 import com.whispercppdemo.recorder.Recorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
-import java.io.File
 
 data class QuranVerse(val surah: Int, val ayah: Int, val text: String) {
     val words: List<String> get() = text.trim().split(Regex("\\s+")).filter(String::isNotBlank)
@@ -49,6 +48,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         private set
     var isTranscribing by mutableStateOf(false)
         private set
+    var isStopping by mutableStateOf(false)
+        private set
     var status by mutableStateOf("Uygulama hazırlanıyor…")
         private set
     var transcript by mutableStateOf("")
@@ -67,7 +68,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val recorder = Recorder()
     private var whisper: WhisperContext? = null
-    private var recordingFile: File? = null
+    private var audioUpdates: Channel<FloatArray>? = null
+    private var liveRecognitionJob: kotlinx.coroutines.Job? = null
+    private var activeVerse: QuranVerse? = null
 
     val surahs: List<SurahInfo>
         get() = (1..114).mapNotNull { number ->
@@ -135,22 +138,39 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleRecording() {
-        if (!modelReady || isTranscribing) return
+        if (!modelReady) return
         if (isRecording) {
             viewModelScope.launch { finishRecording() }
         } else {
             viewModelScope.launch {
                 try {
-                    recordingFile = File.createTempFile("quran-recitation-", ".wav", getApplication<Application>().cacheDir)
-                    recorder.startRecording(recordingFile!!) { error ->
+                    val verse = verses.firstOrNull { it.surah == selectedSurah && it.ayah == currentAyah }
+                    if (verse == null) {
+                        status = "Seçilen ayet bulunamadı."
+                        return@launch
+                    }
+                    activeVerse = verse
+                    results[verseKey(verse)] = verse.words.map { WordFeedback(com.whispercpp.whisper.WordStatus.PENDING, it, null) }
+                    transcript = ""
+                    val updates = Channel<FloatArray>(Channel.CONFLATED)
+                    audioUpdates = updates
+                    liveRecognitionJob = viewModelScope.launch {
+                        for (audio in updates) processAudioUpdate(verse, audio, final = false)
+                    }
+                    recorder.startRecording({ audio -> updates.trySend(audio) }) { error ->
                         Log.e(TAG, "Mikrofon kaydı başarısız", error)
                         viewModelScope.launch {
                             isRecording = false
+                            audioUpdates?.close()
+                            audioUpdates = null
+                            liveRecognitionJob?.cancel()
+                            liveRecognitionJob = null
+                            isTranscribing = false
                             status = error.localizedMessage ?: "Mikrofon kaydı başlatılamadı."
                         }
                     }
                     isRecording = true
-                    status = "${currentAyah}. ayeti oku; bitince kaydı durdur."
+                    status = "Canlı takip başladı · ayeti oku."
                 } catch (error: Exception) {
                     Log.e(TAG, "Kayıt başlatılamadı", error)
                     isRecording = false
@@ -162,38 +182,56 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private suspend fun finishRecording() {
         if (!isRecording) return
-        isRecording = false
-        isTranscribing = true
-        status = "Okuyuş cihazda çözümleniyor…"
-        val file = recordingFile
+        isStopping = true
+        status = "Son okuyuş kontrol ediliyor…"
         try {
-            recorder.stopRecording()
-            if (file == null || !file.exists() || file.length() <= 44L) {
+            val audio = recorder.stopRecording()
+            isRecording = false
+            audioUpdates?.close()
+            audioUpdates = null
+            liveRecognitionJob?.join()
+            liveRecognitionJob = null
+            val verse = activeVerse
+            if (audio.isEmpty() || verse == null) {
                 status = "Ses kaydı alınamadı. Ayeti yeniden okuyabilirsin."
                 return
             }
-            val audio = withContext(Dispatchers.IO) { decodeWaveFile(file) }
-            if (audio.isEmpty()) {
-                status = "Ses kaydı boş. Mikrofon iznini ve girişini kontrol et."
-                return
-            }
-            val transcription = whisper?.transcribeData(audio, printTimestamp = false)
-            val spoken = transcription?.text.orEmpty()
-                .replace(Regex("\\s+"), " ").trim()
-            transcript = spoken
-            val verse = verses.firstOrNull { it.surah == selectedSurah && it.ayah == currentAyah }
-            if (verse == null || spoken.isBlank() || (transcription?.noSpeechProbability ?: 1f) >= 0.6f) {
-                status = "Okuyuş anlaşılamadı. Biraz daha yakından ve tek ayet okuyup yeniden dene."
-            } else {
-                results[verseKey(verse)] = compareQuranWords(verse.words, spoken.split(Regex("\\s+")))
-                status = "${currentAyah}. ayet karşılaştırıldı. Sonuç, ses tanıma tahminine dayanır."
-            }
+            processAudioUpdate(verse, audio, final = true)
         } catch (error: Exception) {
             Log.e(TAG, "Okuyuş çözümlenemedi", error)
             status = "Çözümleme başarısız: ${error.localizedMessage ?: "Bilinmeyen hata"}"
         } finally {
-            file?.delete()
-            recordingFile = null
+            isRecording = false
+            isTranscribing = false
+            isStopping = false
+            activeVerse = null
+        }
+    }
+
+    private suspend fun processAudioUpdate(verse: QuranVerse, audio: FloatArray, final: Boolean) {
+        if (audio.size < 16000 * 2) return
+        isTranscribing = true
+        if (isRecording) status = "Canlı okuyuş çözümleniyor…"
+        try {
+            val transcription = whisper?.transcribeData(audio, printTimestamp = false)
+            val spoken = transcription?.text.orEmpty().replace(Regex("\\s+"), " ").trim()
+            if (spoken.isBlank() || (transcription?.noSpeechProbability ?: 1f) >= 0.6f) return
+            transcript = spoken
+            val feedback = compareQuranWords(verse.words, spoken.split(Regex("\\s+")), markUnheardTailMissing = final)
+            results[verseKey(verse)] = feedback
+            val foundHaraka = feedback.any { it.status == com.whispercpp.whisper.WordStatus.HARAKA_ERROR }
+            val foundWordError = feedback.any { it.status == com.whispercpp.whisper.WordStatus.MISSING || it.status == com.whispercpp.whisper.WordStatus.EXTRA }
+            status = when {
+                final && !foundHaraka && !foundWordError -> "Ayet tamamlandı · okuyuş doğru görünüyor."
+                foundHaraka -> "Hareke farkı algılandı · turuncu işaretli kelimeyi kontrol et."
+                foundWordError -> "Kelime farkı algılandı · kırmızı işaretleri kontrol et."
+                final -> "Ayet karşılaştırıldı · sonuç ses tanıma tahminidir."
+                else -> "Canlı takip · okudukça metin güncelleniyor."
+            }
+        } catch (error: Exception) {
+            Log.e(TAG, "Canlı okuyuş çözümlenemedi", error)
+            if (isRecording) status = "Canlı çözümleme sürüyor; ses kaydı devam ediyor."
+        } finally {
             isTranscribing = false
         }
     }
@@ -213,7 +251,6 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             runCatching { recorder.stopRecording() }
             whisper?.release()
             whisper = null
-            recordingFile?.delete()
         }
         super.onCleared()
     }

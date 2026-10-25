@@ -4,11 +4,9 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import com.whispercppdemo.media.encodeWaveFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -18,25 +16,31 @@ class Recorder {
     )
     private var recorder: AudioRecordThread? = null
 
-    suspend fun startRecording(outputFile: File, onError: (Exception) -> Unit) = withContext(scope.coroutineContext) {
-        recorder = AudioRecordThread(outputFile, onError)
+    suspend fun startRecording(onAudioUpdate: (FloatArray) -> Unit, onError: (Exception) -> Unit) = withContext(scope.coroutineContext) {
+        recorder = AudioRecordThread(onAudioUpdate, onError)
         recorder?.start()
     }
 
-    suspend fun stopRecording() = withContext(scope.coroutineContext) {
+    suspend fun stopRecording(): FloatArray = withContext(scope.coroutineContext) {
         recorder?.stopRecording()
         @Suppress("BlockingMethodInNonBlockingContext")
         recorder?.join()
+        val audio = recorder?.audioSnapshot() ?: FloatArray(0)
         recorder = null
+        audio
     }
 }
 
 private class AudioRecordThread(
-    private val outputFile: File,
+    private val onAudioUpdate: (FloatArray) -> Unit,
     private val onError: (Exception) -> Unit
 ) :
     Thread("AudioRecorder") {
     private var quit = AtomicBoolean(false)
+    private val allData = mutableListOf<Short>()
+
+    @Synchronized
+    fun audioSnapshot(): FloatArray = FloatArray(allData.size) { (allData[it] / 32767.0f).coerceIn(-1f, 1f) }
 
     @SuppressLint("MissingPermission")
     override fun run() {
@@ -59,13 +63,19 @@ private class AudioRecordThread(
             try {
                 audioRecord.startRecording()
 
-                val allData = mutableListOf<Short>()
+                var samplesSinceUpdate = 0
+                val updateEverySamples = 16000 * 3
 
                 while (!quit.get()) {
                     val read = audioRecord.read(buffer, 0, buffer.size)
                     if (read > 0) {
-                        for (i in 0 until read) {
-                            allData.add(buffer[i])
+                        synchronized(this) {
+                            for (i in 0 until read) allData.add(buffer[i])
+                        }
+                        samplesSinceUpdate += read
+                        if (samplesSinceUpdate >= updateEverySamples) {
+                            samplesSinceUpdate = 0
+                            onAudioUpdate(audioSnapshot())
                         }
                     } else {
                         throw java.lang.RuntimeException("audioRecord.read returned $read")
@@ -73,7 +83,7 @@ private class AudioRecordThread(
                 }
 
                 audioRecord.stop()
-                encodeWaveFile(outputFile, allData.toShortArray())
+                onAudioUpdate(audioSnapshot())
             } finally {
                 audioRecord.release()
             }

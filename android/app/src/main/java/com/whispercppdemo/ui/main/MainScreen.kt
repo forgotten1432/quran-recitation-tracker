@@ -78,7 +78,7 @@ fun MainScreen(viewModel: MainScreenViewModel) {
                     status = viewModel.status,
                     ready = viewModel.modelReady,
                     recording = viewModel.isRecording,
-                    busy = viewModel.isTranscribing
+                    busy = viewModel.isTranscribing || viewModel.isStopping
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(
@@ -88,7 +88,7 @@ fun MainScreen(viewModel: MainScreenViewModel) {
                                 viewModel.toggleRecording()
                             } else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                         },
-                        enabled = viewModel.modelReady && !viewModel.isTranscribing,
+                        enabled = viewModel.modelReady && !viewModel.isStopping && (!viewModel.isTranscribing || viewModel.isRecording),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (viewModel.isRecording) red else Color(0xFF12644A)
                         ),
@@ -96,11 +96,11 @@ fun MainScreen(viewModel: MainScreenViewModel) {
                     ) {
                         Icon(if (viewModel.isRecording) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (viewModel.isRecording) "Kaydı bitir" else "${viewModel.currentAyah}. ayeti oku")
+                        Text(if (viewModel.isRecording) "Takibi durdur" else "Canlı okumayı başlat")
                     }
                     OutlinedButton(
                         onClick = viewModel::retryCurrentAyah,
-                        enabled = viewModel.modelReady && !viewModel.isRecording && !viewModel.isTranscribing,
+                        enabled = viewModel.modelReady && !viewModel.isRecording && !viewModel.isTranscribing && !viewModel.isStopping,
                         modifier = Modifier.height(54.dp)
                     ) { Text("Yeniden") }
                 }
@@ -181,7 +181,7 @@ private fun SelectionPanel(viewModel: MainScreenViewModel) {
                 NumberField("Başla", startText, { startText = it; it.toIntOrNull()?.let(viewModel::updateStartAyah) }, Modifier.width(82.dp))
                 NumberField("Bitir", endText, { endText = it; it.toIntOrNull()?.let(viewModel::updateEndAyah) }, Modifier.width(82.dp))
             }
-            Text("Aralıktaki ayetlerden birini seç; ayeti tek seferde oku ve kaydı bitir.", color = muted, style = MaterialTheme.typography.bodySmall)
+            Text("Bir ayet seç. Okurken kelime ve hareke karşılaştırması canlı güncellenir.", color = muted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -241,6 +241,7 @@ private fun VerseCard(verse: QuranVerse, feedback: List<WordFeedback>, selected:
                         val display = word.reference ?: word.heard.orEmpty()
                         val color = when {
                             feedback.isEmpty() -> muted
+                            word.status == WordStatus.PENDING -> muted
                             word.status == WordStatus.CORRECT -> green
                             word.status == WordStatus.HARAKA_ERROR -> green
                             else -> red

@@ -2,7 +2,7 @@ package com.whispercpp.whisper
 
 private val vowels = setOf(0x064B, 0x064C, 0x064D, 0x064E, 0x064F, 0x0650, 0x0651, 0x0652, 0x0670)
 
-enum class WordStatus { CORRECT, HARAKA_ERROR, MISSING, EXTRA }
+enum class WordStatus { CORRECT, HARAKA_ERROR, MISSING, EXTRA, PENDING }
 
 data class HarakaDifference(val letterIndex: Int)
 
@@ -47,7 +47,11 @@ private fun lettersWithMarks(text: String): List<LetterMarks> {
 }
 
 /** Levenshtein alignment that separates omitted words from haraka-only differences. */
-fun compareQuranWords(reference: List<String>, heard: List<String>): List<WordFeedback> {
+fun compareQuranWords(
+    reference: List<String>,
+    heard: List<String>,
+    markUnheardTailMissing: Boolean = true,
+): List<WordFeedback> {
     val n = reference.size
     val m = heard.size
     val costs = Array(n + 1) { IntArray(m + 1) }
@@ -82,7 +86,10 @@ fun compareQuranWords(reference: List<String>, heard: List<String>): List<WordFe
             }
             i--; j--
         } else if (i > 0 && costs[i][j] == costs[i - 1][j] + 1) {
-            operations += WordFeedback(WordStatus.MISSING, reference[i - 1], null)
+            operations += WordFeedback(
+                if (j == 0 && !markUnheardTailMissing) WordStatus.PENDING else WordStatus.MISSING,
+                reference[i - 1], null
+            )
             i--
         } else {
             operations += WordFeedback(WordStatus.EXTRA, null, heard[j - 1])
