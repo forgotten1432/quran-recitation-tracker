@@ -144,7 +144,7 @@ private class AudioRecordThread(
                 // Smooth normalized UI meter in 0..1
                 onLevel((rms * 7.5f).coerceIn(0f, 1f))
 
-                val voiceThreshold = maxOf(0.011f, noiseFloor * 2.1f)
+                val voiceThreshold = maxOf(0.014f, noiseFloor * 2.4f)
                 val isVoiced = rms >= voiceThreshold
 
                 if (!isVoiced) {
@@ -210,7 +210,7 @@ private class AudioRecordThread(
                     continue
                 }
 
-                // 3) Live partial emission while speaking (~700 ms cadence).
+                // 3) Live partial emission while speaking (~800 ms cadence).
                 if (voicedFrames >= LIVE_MIN_VOICED_FRAMES && framesSinceLiveEmit >= LIVE_EMIT_FRAMES) {
                     framesSinceLiveEmit = 0
                     onSegment(AudioSegmentEvent(active.copyOf(activeLen), isSegmentFinal = false))
@@ -239,11 +239,11 @@ private class AudioRecordThread(
         private const val FRAME_MS = 100
         private const val FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS / 1000 // 1600 samples
         private const val PRE_ROLL_SAMPLES = SAMPLE_RATE * 300 / 1000 // 300 ms
-        private const val MAX_SEGMENT_SAMPLES = SAMPLE_RATE * 14 // 14 s
+        private const val MAX_SEGMENT_SAMPLES = SAMPLE_RATE * 16 // 16 s
         private const val MIN_VOICED_FRAMES = 3 // 300 ms
         private const val MIN_STOP_VOICED_FRAMES = 2 // 200 ms
         private const val LIVE_MIN_VOICED_FRAMES = 3 // 300 ms
-        private const val LIVE_EMIT_FRAMES = 7 // ~700 ms
-        private const val PAUSE_FRAMES = 8 // ~800 ms pause ends segment
+        private const val LIVE_EMIT_FRAMES = 8 // ~800 ms
+        private const val PAUSE_FRAMES = 12 // ~1.2 s pause ends segment
     }
 }

@@ -177,6 +177,7 @@ fun MainScreen(viewModel: MainScreenViewModel) {
                             slots = ayahSlots,
                             feedbackList = viewModel.alignment.words,
                             cursorIndex = viewModel.alignment.cursorIndex,
+                            pendingAttemptHeard = viewModel.alignment.pendingAttemptHeard,
                             memorizationMode = viewModel.memorizationMode,
                             revealedHints = viewModel.revealedHints,
                             isActiveAyah = isActiveAyah,
@@ -385,6 +386,7 @@ private fun AyahMemorizationCard(
     slots: List<RangeWordSlot>,
     feedbackList: List<WordFeedback>,
     cursorIndex: Int,
+    pendingAttemptHeard: String?,
     memorizationMode: Boolean,
     revealedHints: Set<Int>,
     isActiveAyah: Boolean,
@@ -441,6 +443,7 @@ private fun AyahMemorizationCard(
                             memorizationMode = memorizationMode,
                             isHinted = isHinted,
                             isCursor = isCursor,
+                            hasRetryWarning = isCursor && pendingAttemptHeard != null,
                             onClick = { onWordTap(slot.globalIndex) },
                         )
                     }
@@ -487,6 +490,7 @@ private fun WordChip(
     memorizationMode: Boolean,
     isHinted: Boolean,
     isCursor: Boolean,
+    hasRetryWarning: Boolean,
     onClick: () -> Unit,
 ) {
     val isHidden = memorizationMode && feedback.status == WordStatus.PENDING && !isHinted
@@ -495,6 +499,7 @@ private fun WordChip(
         feedback.status == WordStatus.CORRECT -> EmeraldLight
         feedback.status == WordStatus.WRONG_WORD -> CrimsonLight
         feedback.status == WordStatus.MISSING -> AmberLight
+        hasRetryWarning && isHidden -> CrimsonLight.copy(alpha = 0.65f)
         isHinted -> HintBlueLight
         isHidden -> HiddenPillBg
         else -> Color.Transparent
@@ -510,6 +515,7 @@ private fun WordChip(
     }
 
     val borderColor = when {
+        hasRetryWarning && feedback.status == WordStatus.PENDING -> Crimson
         isCursor && feedback.status == WordStatus.PENDING -> Emerald
         feedback.status == WordStatus.WRONG_WORD -> Crimson.copy(alpha = 0.45f)
         feedback.status == WordStatus.MISSING -> Amber.copy(alpha = 0.45f)

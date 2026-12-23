@@ -2,6 +2,8 @@ package com.whispercpp.whisper
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,14 +18,20 @@ class RecitationCompareTest {
         assertTrue(wordsEquivalent("ٱلرَّحْمَٰنِ", "الرحمان"))
         assertTrue(wordsEquivalent("ءَامَنُوا۟", "امنوا"))
         assertTrue(wordsEquivalent("ٱلضَّآلِّينَ", "الضالين"))
+        assertTrue(wordsEquivalent("ٱلْمُسْتَقِيمَ", "المستقم"))
     }
 
     @Test
-    fun shortParticlesAreMatchedStrictly() {
+    fun distinctQuranWordsNeverFalseMatch() {
         assertFalse(wordsEquivalent("مِن", "عن"))
         assertFalse(wordsEquivalent("فِى", "من"))
         assertFalse(wordsEquivalent("قُلْ", "كل"))
         assertFalse(wordsEquivalent("هُوَ", "هي"))
+        assertFalse(wordsEquivalent("ٱلدِّينِ", "الذين"))
+        assertFalse(wordsEquivalent("إِيَّاكَ", "واياك"))
+        assertFalse(wordsEquivalent("ٱلنَّاسِ", "الخناس"))
+        assertFalse(wordsEquivalent("يُؤْمِنُونَ", "يوقنون"))
+        assertFalse(wordsEquivalent("عَلَيْهِمْ", "عليكم"))
     }
 
     @Test
@@ -51,25 +59,60 @@ class RecitationCompareTest {
     }
 
     @Test
-    fun liveTrackingStaysAnchoredToEarlierRepeatedPhrase() {
-        // Fatiha has الرحمن الرحيم in both Ayah 1 and Ayah 3.
+    fun liveTrackingNeverJumpsAheadMidAyahOnPartialOrNoisyTokens() {
         val fatiha1To3 = listOf(
             "بِسْمِ", "ٱللَّهِ", "ٱلرَّحْمَٰنِ", "ٱلرَّحِيمِ",
             "ٱلْحَمْدُ", "لِلَّهِ", "رَبِّ", "ٱلْعَٰلَمِينَ",
             "ٱلرَّحْمَٰنِ", "ٱلرَّحِيمِ"
         )
-        val heard = listOf("بسم", "الله", "الرحمن", "الرحيم")
+        // User read only first 2 words of Ayah 1, followed by a stray/noisy word matching Ayah 2/3.
+        val heard = listOf("بسم", "الله", "الرحيم")
         val result = alignRecitation(fatiha1To3, heard, final = false)
 
-        assertEquals(4, result.cursorIndex)
-        assertEquals(4, result.matchedCount)
-        assertEquals(WordStatus.CORRECT, result.words[3].status)
+        // Must stay locked at index 2 (ٱلرَّحْمَٰنِ) — must NOT skip ٱلرَّحْمَٰنِ or jump into Ayah 2/3!
+        assertEquals(2, result.cursorIndex)
+        assertEquals(WordStatus.CORRECT, result.words[0].status)
+        assertEquals(WordStatus.CORRECT, result.words[1].status)
+        assertEquals(WordStatus.PENDING, result.words[2].status)
+        assertEquals(WordStatus.PENDING, result.words[3].status)
         assertEquals(WordStatus.PENDING, result.words[4].status)
-        assertEquals(WordStatus.PENDING, result.words[9].status)
+        assertEquals("الرحيم", result.pendingAttemptHeard)
     }
 
     @Test
-    fun skippedWordIsFlaggedWhileSubsequentWordsAdvance() {
+    fun repeatedWordAtPauseBoundaryDoesNotDoubleAdvance() {
+        val nas = listOf(
+            "قُلْ", "أَعُوذُ", "بِرَبِّ", "ٱلنَّاسِ",
+            "مَلِكِ", "ٱلنَّاسِ",
+            "إِلَٰهِ", "ٱلنَّاسِ"
+        )
+        // User finished Ayah 1 and repeated "الناس" across a pause before starting Ayah 2.
+        val heard = listOf("قل", "اعوذ", "برب", "الناس", "الناس")
+        val result = alignRecitation(nas, heard, final = false)
+
+        // Cursor must stay at index 4 (مَلِكِ), NOT jump to Ayah 3!
+        assertEquals(4, result.cursorIndex)
+        assertEquals(WordStatus.PENDING, result.words[4].status)
+        assertEquals(WordStatus.PENDING, result.words[5].status)
+        assertNull(result.pendingAttemptHeard)
+    }
+
+    @Test
+    fun selfCorrectionAfterMistakeRevealsWordInGreen() {
+        val ref = listOf("إِيَّاكَ", "نَعْبُدُ", "وَإِيَّاكَ", "نَسْتَعِينُ")
+        // User stumbles on word 2, then immediately says the right word.
+        val heard = listOf("اياك", "نسمع", "نعبد")
+        val result = alignRecitation(ref, heard, final = false)
+
+        assertEquals(2, result.cursorIndex)
+        assertEquals(WordStatus.CORRECT, result.words[0].status)
+        assertEquals(WordStatus.CORRECT, result.words[1].status)
+        assertEquals(WordStatus.PENDING, result.words[2].status)
+        assertNull(result.pendingAttemptHeard)
+    }
+
+    @Test
+    fun skippedWordRequiresTwoConfirmedFollowingWords() {
         val ref = listOf("ٱلْحَمْدُ", "لِلَّهِ", "رَبِّ", "ٱلْعَٰلَمِينَ")
         val heard = listOf("الحمد", "رب", "العلمين")
         val result = alignRecitation(ref, heard, final = false)
@@ -79,10 +122,11 @@ class RecitationCompareTest {
             result.words.map { it.status }
         )
         assertEquals(1, result.missingCount)
+        assertEquals(4, result.cursorIndex)
     }
 
     @Test
-    fun wrongWordIsFlaggedAtExactPosition() {
+    fun wrongWordIsFlaggedOnceUserMovesToNextExpectedWord() {
         val ref = listOf("إِيَّاكَ", "نَعْبُدُ", "وَإِيَّاكَ", "نَسْتَعِينُ")
         val heard = listOf("اياك", "نسمع", "واياك", "نستعين")
         val result = alignRecitation(ref, heard, final = false)
@@ -92,6 +136,19 @@ class RecitationCompareTest {
             result.words.map { it.status }
         )
         assertEquals("نسمع", result.words[1].heard)
+    }
+
+    @Test
+    fun unmatchedWordAtEndWaitsPatientlyWithoutAdvancingCursor() {
+        val ref = listOf("إِيَّاكَ", "نَعْبُدُ", "وَإِيَّاكَ", "نَسْتَعِينُ")
+        val heard = listOf("اياك", "نسمع")
+        val result = alignRecitation(ref, heard, final = false)
+
+        assertEquals(1, result.cursorIndex)
+        assertEquals(WordStatus.CORRECT, result.words[0].status)
+        assertEquals(WordStatus.PENDING, result.words[1].status)
+        assertNotNull(result.pendingAttemptHeard)
+        assertEquals("نسمع", result.pendingAttemptHeard)
     }
 
     @Test

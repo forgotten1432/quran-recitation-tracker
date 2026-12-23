@@ -329,16 +329,24 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             lastHeardSnippet = combined.takeLast(6).joinToString(" ")
 
             val updated = alignRecitation(referenceWords, combined, final = false)
-            alignment = updated
+            // Only show a retry prompt after the user pauses (isSegmentFinal), never mid-word.
+            val displayAlignment = if (current.isSegmentFinal) {
+                updated
+            } else {
+                updated.copy(pendingAttemptHeard = null)
+            }
+            alignment = displayAlignment
 
             status = when {
-                updated.isComplete -> "Mâşâallah! Seçili aralık eksiksiz tamamlandı."
-                updated.wrongCount > 0 -> "Farklı kelime algılandı · kırmızı işareti kontrol et"
-                updated.missingCount > 0 -> "Atlanan kelime var · turuncu işareti kontrol et"
-                else -> "Canlı takip · ${activeAyah}. ayet (${updated.matchedCount}/${referenceWords.size})"
+                displayAlignment.isComplete -> "Mâşâallah! Seçili aralık eksiksiz tamamlandı."
+                displayAlignment.pendingAttemptHeard != null ->
+                    "Tekrar dene (duyulan: ${displayAlignment.pendingAttemptHeard}) veya İpucu'na bas"
+                displayAlignment.wrongCount > 0 -> "Farklı kelime algılandı · kırmızı işareti kontrol et"
+                displayAlignment.missingCount > 0 -> "Atlanan kelime var · turuncu işareti kontrol et"
+                else -> "Canlı takip · ${activeAyah}. ayet (${displayAlignment.matchedCount}/${referenceWords.size})"
             }
 
-            if (updated.isComplete && isRecording) {
+            if (displayAlignment.isComplete && isRecording) {
                 viewModelScope.launch { finishRecording(autoCompleted = true) }
             }
         }
