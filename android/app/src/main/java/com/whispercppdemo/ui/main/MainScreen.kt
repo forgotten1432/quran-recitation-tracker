@@ -448,17 +448,24 @@ private fun AyahMemorizationCard(
                         )
                     }
 
-                    // Ornamental ayah end marker
+                    // Ornamental ayah end marker (single-line circular badge so parentheses never wrap)
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterVertically)
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 2.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldLight.copy(alpha = 0.7f))
+                            .border(1.dp, Emerald.copy(alpha = 0.35f), CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "﴿${toArabicDigits(verse.ayah)}﴾",
-                            fontSize = 18.sp,
-                            color = Emerald.copy(alpha = 0.75f),
-                            fontFamily = FontFamily.Serif,
+                            text = toArabicDigits(verse.ayah),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Emerald,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }

@@ -61,8 +61,8 @@ private class AudioRecordThread(
     @SuppressLint("MissingPermission")
     private fun createAudioRecord(bufferSize: Int): AudioRecord {
         val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
         )
         for (source in sources) {
             val candidate = AudioRecord(
@@ -100,7 +100,7 @@ private class AudioRecordThread(
             var activeLen = 0
             val frameRmsHistory = ArrayDeque<Float>(160)
 
-            var noiseFloor = 0.008f
+            var noiseFloor = 0.006f
             var voicedFrames = 0
             var silentFramesAfterVoice = 0
             var framesSinceLiveEmit = 0
@@ -144,7 +144,7 @@ private class AudioRecordThread(
                 // Smooth normalized UI meter in 0..1
                 onLevel((rms * 7.5f).coerceIn(0f, 1f))
 
-                val voiceThreshold = maxOf(0.014f, noiseFloor * 2.4f)
+                val voiceThreshold = maxOf(0.010f, noiseFloor * 2.0f)
                 val isVoiced = rms >= voiceThreshold
 
                 if (!isVoiced) {

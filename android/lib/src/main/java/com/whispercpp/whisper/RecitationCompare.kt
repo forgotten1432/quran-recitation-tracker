@@ -24,8 +24,6 @@ data class RecitationAlignmentResult(
 private val uthmaniLetters: Set<Char> =
     "ءابتثجحخدذرزسشصضطظعغفقكلمنهوي".toSet()
 
-// Only weak/vowel-like Arabic letters may be tolerated in 1-char fuzzy matches on long words,
-// preventing distinct consonants (e.g. الدين vs الذين, الناس vs الخناس, يؤمنون vs يوقنون) from colliding.
 private val weakLetters: Set<Char> = setOf('ا', 'و', 'ي', 'ء', 'ه')
 
 private val basmalaWords = listOf("بسم", "الله", "الرحمن", "الرحيم")
@@ -38,6 +36,27 @@ private fun foldChar(ch: Char): Char = when (ch) {
     'ة' -> 'ه'
     'ک' -> 'ك'
     else -> ch
+}
+
+/**
+ * Coarse phonetic folding for local cursor-only matching (handles common phone-mic /
+ * non-native emphatic-plain confusions like ص/س، ض/د/ظ، ذ/ز، ث/س، ط/ت، ق/ك، ح/ه، ع/ا).
+ * Never used for lookahead/skip jumps so distinct words never cause premature advancing.
+ */
+private fun phoneticFold(word: String): String = buildString(word.length) {
+    for (ch in word) {
+        append(
+            when (ch) {
+                'ص', 'ث' -> 'س'
+                'ض', 'ظ', 'ذ' -> 'د'
+                'ط' -> 'ت'
+                'ق' -> 'ك'
+                'ح' -> 'ه'
+                'ع', 'ء' -> 'ا'
+                else -> ch
+            }
+        )
+    }
 }
 
 /**
@@ -94,15 +113,31 @@ fun normalizedVariants(word: String): Set<String> {
     return variants
 }
 
-/**
- * Returns true iff `a` and `b` differ by exactly one insertion/deletion/substitution
- * and that single edit only touches a weak/long-vowel letter (ا، و، ي، ء، ه) in the interior
- * or end (never an initial prefix like و in وإياك vs إياك).
- */
+private fun charEditDistance(a: String, b: String): Int {
+    val n = a.length
+    val m = b.length
+    if (n == 0) return m
+    if (m == 0) return n
+    var prev = IntArray(m + 1) { it }
+    var curr = IntArray(m + 1)
+    for (i in 1..n) {
+        curr[0] = i
+        val ca = a[i - 1]
+        for (j in 1..m) {
+            val cost = if (ca == b[j - 1]) 0 else 1
+            curr[j] = minOf(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+        }
+        val tmp = prev
+        prev = curr
+        curr = tmp
+    }
+    return prev[m]
+}
+
 private fun differsBySingleWeakLetter(a: String, b: String): Boolean {
     val la = a.length
     val lb = b.length
-    if (minOf(la, lb) < 5) return false
+    if (minOf(la, lb) < 4) return false
     if (kotlin.math.abs(la - lb) > 1) return false
 
     if (la == lb) {
@@ -131,10 +166,13 @@ private fun differsBySingleWeakLetter(a: String, b: String): Boolean {
         }
     }
     if (skippedIdx == -1) skippedIdx = longer.lastIndex
-    // Reject missing/extra initial prefix (e.g. وإياك vs إياك, والذين vs الذين).
     return skippedIdx > 0 && longer[skippedIdx] in weakLetters
 }
 
+/**
+ * Strict word equivalence used for skip-ahead / re-anchor lookahead so distinct Quran words
+ * (e.g. الدين vs الذين, الناس vs الخناس, إياك vs وإياك) NEVER trigger false jumps.
+ */
 fun wordsEquivalent(reference: String, heard: String): Boolean {
     val refVariants = normalizedVariants(reference)
     val heardVariants = normalizedVariants(heard)
@@ -144,6 +182,46 @@ fun wordsEquivalent(reference: String, heard: String): Boolean {
     for (r in refVariants) {
         for (h in heardVariants) {
             if (differsBySingleWeakLetter(r, h)) return true
+        }
+    }
+    return false
+}
+
+/**
+ * Local word match used ONLY at the exact expected cursor position (`reference[cursor]`).
+ * Tolerates minor 1-letter phone-mic/CTC glitches (e.g. عظيم <-> لعظيم, لله <-> الله,
+ * قلوبهم <-> كلوبهم, صراط <-> سراط, الضالين <-> الظالين) while still rejecting genuinely
+ * different words.
+ */
+fun wordsMatchAtCursor(reference: String, heard: String): Boolean {
+    if (wordsEquivalent(reference, heard)) return true
+
+    val refVariants = normalizedVariants(reference)
+    val heardVariants = normalizedVariants(heard)
+    if (refVariants.isEmpty() || heardVariants.isEmpty()) return false
+
+    for (r in refVariants) {
+        for (h in heardVariants) {
+            val minLen = minOf(r.length, h.length)
+            val maxLen = maxOf(r.length, h.length)
+
+            // Exact match after phonetic folding for >= 3-letter words (e.g. صراط <-> سراط,
+            // قلوبهم <-> كلوبهم, الضالين <-> الظالين, عظيم <-> ازيم).
+            if (minLen >= 3 && phoneticFold(r) == phoneticFold(h)) return true
+
+            // Special high-frequency Quranic boundary pair: لله <-> الله
+            if ((r == "لله" && h == "الله") || (r == "الله" && h == "لله")) return true
+
+            // 1-char edit tolerance on >= 4-letter words (e.g. عظيم <-> لعظيم, عليهم <-> علهم).
+            if (minLen >= 4 && maxLen - minLen <= 1 && charEditDistance(r, h) <= 1) return true
+
+            // Phonetic-folded 1-char edit tolerance on >= 5-letter words (e.g. المغضوب <-> المغدب).
+            if (minLen >= 5 && maxLen - minLen <= 1 && charEditDistance(phoneticFold(r), phoneticFold(h)) <= 1) {
+                return true
+            }
+
+            // 2-char edit tolerance only on long words (>= 7 letters, e.g. ءَأَنذَرْتَهُمْ / ٱلْمُفْلِحُونَ).
+            if (minLen >= 7 && maxLen - minLen <= 2 && charEditDistance(r, h) <= 2) return true
         }
     }
     return false
@@ -191,15 +269,15 @@ private fun stripOpeningPhrase(words: List<String>, phrase: List<String>): List<
     if (words.isEmpty()) return words
     if (words.size >= phrase.size) {
         val head = words.take(phrase.size)
-        val matches = head.indices.count { idx -> wordsEquivalent(phrase[idx], head[idx]) }
-        if (matches >= phrase.size - 1 && wordsEquivalent(phrase[0], head[0])) {
+        val matches = head.indices.count { idx -> wordsMatchAtCursor(phrase[idx], head[idx]) }
+        if (matches >= phrase.size - 1 && wordsMatchAtCursor(phrase[0], head[0])) {
             return words.drop(phrase.size)
         }
     }
-    if (words.size < phrase.size && wordsEquivalent(phrase[0], words[0])) {
+    if (words.size < phrase.size && wordsMatchAtCursor(phrase[0], words[0])) {
         var matched = 0
         for (i in words.indices) {
-            if (wordsEquivalent(phrase[i], words[i])) matched++ else break
+            if (wordsMatchAtCursor(phrase[i], words[i])) matched++ else break
         }
         if (matched == words.size) {
             return emptyList()
@@ -209,20 +287,14 @@ private fun stripOpeningPhrase(words: List<String>, phrase: List<String>): List<
 }
 
 /**
- * Strict sequential cursor-locked alignment for live Tarteel-style Quran memorization.
+ * Asymmetric sequential cursor-locked alignment for live Tarteel-style Quran memorization:
  *
- * Key guarantees so the tracker NEVER guesses ahead or jumps to the next ayah early:
- * 1. Advances `cursor` one word at a time on genuine matches (1:1, 1:2 Uthmani split, or 2:1 merge).
- * 2. Harmless repetitions of the immediately preceding word (self-correction / pause overlap)
- *    are ignored without moving the cursor.
- * 3. A single wrong word at `cursor` does NOT advance the cursor until the user genuinely recites
- *    the following expected word (`cursor + 1`). Until then, the cursor waits patiently and surfaces
- *    `pendingAttemptHeard` on pause/final so the user can retry without spoiling later words.
- * 4. Skipping 1 reference word (`MISSING`) requires at least 2 consecutive matching words right
- *    after it (or matching the very last word of the range on `final = true`).
- * 5. Skipping 2 reference words requires at least 3 consecutive matching words right after them.
- *    Skipping >= 3 words in a single leap is disallowed so an unfinished ayah never teleports
- *    into the next ayah.
+ * - At the exact expected word (`cursor`), uses forgiving local matching (`wordsMatchAtCursor`)
+ *   so 1-letter phone-mic glitches or emphatic-plain slips (`عظيم` <-> `لعظيم`, `لله` <-> `الله`,
+ *   `قلوبهم` <-> `كلوبهم`) flow smoothly without stalling.
+ * - For skipping ahead or re-anchoring after a garbled stretch, requires strict consecutive
+ *   anchor matches (`wordsEquivalent` / `wordsMatchAtCursor`) within a bounded local window
+ *   (`MAX_RESYNC_LOOKAHEAD = 6`), preventing both premature ayah jumps AND permanent deadlocks.
  */
 fun alignRecitation(
     reference: List<String>,
@@ -243,37 +315,42 @@ fun alignRecitation(
     val refNorm = reference.map { normalizeUthmaniLetters(it) }
     val heardNorm = heard.map { normalizeUthmaniLetters(it) }
 
-    fun matchesAt(rIdx: Int, hIdx: Int): Boolean {
+    fun matchesLocal(rIdx: Int, hIdx: Int): Boolean {
+        if (rIdx !in 0 until n || hIdx !in heard.indices) return false
+        return wordsMatchAtCursor(reference[rIdx], heard[hIdx])
+    }
+
+    fun matchesStrict(rIdx: Int, hIdx: Int): Boolean {
         if (rIdx !in 0 until n || hIdx !in heard.indices) return false
         return wordsEquivalent(reference[rIdx], heard[hIdx])
     }
 
-    fun matchesSplitAt(rIdx: Int, hIdx: Int): Boolean {
+    fun matchesSplit(rIdx: Int, hIdx: Int): Boolean {
         if (rIdx !in 0 until n || hIdx + 1 >= heard.size) return false
         val combined = heardNorm[hIdx] + heardNorm[hIdx + 1]
-        return wordsEquivalent(reference[rIdx], combined)
+        return wordsMatchAtCursor(reference[rIdx], combined)
     }
 
-    fun matchesMergeAt(rIdx: Int, hIdx: Int): Boolean {
+    fun matchesMerge(rIdx: Int, hIdx: Int): Boolean {
         if (rIdx + 1 >= n || hIdx !in heard.indices) return false
         val combined = refNorm[rIdx] + refNorm[rIdx + 1]
-        return wordsEquivalent(combined, heard[hIdx])
+        return wordsMatchAtCursor(combined, heard[hIdx])
     }
 
-    /** Counts how many consecutive reference words starting at `startR` match heard words from `startH`. */
-    fun consecutiveMatches(startR: Int, startH: Int, needed: Int): Boolean {
+    fun consecutiveAnchor(startR: Int, startH: Int, needed: Int, strictFirst: Boolean): Boolean {
         var r = startR
         var h = startH
         var count = 0
         while (count < needed && r < n && h < heard.size) {
+            val ok = if (strictFirst && count == 0) matchesStrict(r, h) else matchesLocal(r, h)
             when {
-                matchesAt(r, h) -> {
+                ok -> {
                     r++; h++; count++
                 }
-                matchesSplitAt(r, h) -> {
+                matchesSplit(r, h) -> {
                     r++; h += 2; count++
                 }
-                matchesMergeAt(r, h) -> {
+                matchesMerge(r, h) -> {
                     r += 2; h++; count += 2
                 }
                 else -> return false
@@ -285,82 +362,110 @@ fun alignRecitation(
     var cursor = 0
     var j = 0
     var pendingAttempt: String? = null
+    // Buffer unmatched heard tokens at the current cursor so if we resync ahead we can distinguish
+    // substituted/garbled words from genuinely skipped words.
+    val unmatchedAtCursor = ArrayDeque<String>()
 
     while (cursor < n && j < heard.size) {
-        // 1. Direct match at current cursor.
-        if (matchesAt(cursor, j)) {
+        // 1. Direct match at current cursor (local phonetic/1-char tolerance).
+        if (matchesLocal(cursor, j)) {
             statuses[cursor] = WordFeedback(WordStatus.CORRECT, reference[cursor], heard[j])
             cursor++
             j++
             pendingAttempt = null
+            unmatchedAtCursor.clear()
             continue
         }
 
-        // 2. Uthmani 1-ref <-> 2-heard split (e.g. يَٰٓأَيُّهَا <-> يا ايها).
-        if (matchesSplitAt(cursor, j)) {
+        // 2. 1-ref <-> 2-heard split (e.g. يَٰٓأَيُّهَا <-> يا ايها).
+        if (matchesSplit(cursor, j)) {
             statuses[cursor] = WordFeedback(WordStatus.CORRECT, reference[cursor], "${heard[j]} ${heard[j + 1]}")
             cursor++
             j += 2
             pendingAttempt = null
+            unmatchedAtCursor.clear()
             continue
         }
 
-        // 3. Uthmani 2-ref <-> 1-heard merge (e.g. أَن لَّا <-> الا).
-        if (matchesMergeAt(cursor, j)) {
+        // 3. 2-ref <-> 1-heard merge (e.g. خَتَمَ ٱللَّهُ <-> ختمالله, أَن لَّا <-> الا).
+        if (matchesMerge(cursor, j)) {
             statuses[cursor] = WordFeedback(WordStatus.CORRECT, reference[cursor], heard[j])
             statuses[cursor + 1] = WordFeedback(WordStatus.CORRECT, reference[cursor + 1], heard[j])
             cursor += 2
             j++
             pendingAttempt = null
+            unmatchedAtCursor.clear()
             continue
         }
 
-        // 4. Ignore harmless repetition of the last 1-2 already-matched words (self-correction / seam overlap).
-        val isRecentRepeat = (cursor >= 1 && matchesAt(cursor - 1, j)) ||
-            (cursor >= 2 && matchesAt(cursor - 2, j) && j + 1 < heard.size && matchesAt(cursor - 1, j + 1))
+        // 4. Ignore harmless repetition of the last 1-2 already-matched words (pause seam / self-repeat).
+        val isRecentRepeat = (cursor >= 1 && matchesStrict(cursor - 1, j)) ||
+            (cursor >= 2 && matchesStrict(cursor - 2, j) && j + 1 < heard.size && matchesStrict(cursor - 1, j + 1))
         if (isRecentRepeat) {
             j++
             continue
         }
 
-        // 5. Confirmed 1-word skip (MISSING): require 2 consecutive matching words right after `cursor`,
-        //    or on `final = true` allow matching the very last reference word in the range.
-        val canConfirmSingleSkip = (cursor + 2 < n && consecutiveMatches(cursor + 1, j, needed = 2)) ||
-            (final && cursor + 1 == n - 1 && matchesAt(cursor + 1, j))
+        // 5. Confirmed 1-word skip (MISSING): 2 consecutive anchor words match starting at cursor+1,
+        //    or on `final = true` the very last reference word matches.
+        val canConfirmSingleSkip = (cursor + 2 < n && consecutiveAnchor(cursor + 1, j, needed = 2, strictFirst = true)) ||
+            (final && cursor + 1 == n - 1 && matchesLocal(cursor + 1, j))
         if (canConfirmSingleSkip) {
-            statuses[cursor] = WordFeedback(WordStatus.MISSING, reference[cursor], null)
+            statuses[cursor] = if (unmatchedAtCursor.isNotEmpty()) {
+                WordFeedback(WordStatus.WRONG_WORD, reference[cursor], unmatchedAtCursor.removeFirst())
+            } else {
+                WordFeedback(WordStatus.MISSING, reference[cursor], null)
+            }
             cursor++
             pendingAttempt = null
+            unmatchedAtCursor.clear()
             continue
         }
 
-        // 6. Confirmed 1-word substitution (WRONG_WORD): user said a wrong word at `cursor` AND
-        //    then clearly recited `cursor + 1` (confirmed by next token matching `cursor + 1`).
-        val canConfirmWrongWord = (cursor + 1 < n && j + 1 < heard.size &&
-            (matchesAt(cursor + 1, j + 1) || matchesSplitAt(cursor + 1, j + 1) || matchesMergeAt(cursor + 1, j + 1)))
+        // 6. Confirmed 1-word substitution (WRONG_WORD): user said a wrong/garbled word at `cursor`
+        //    AND the very next heard token matches `cursor + 1` cleanly.
+        val canConfirmWrongWord = cursor + 1 < n && j + 1 < heard.size &&
+            (matchesStrict(cursor + 1, j + 1) || matchesSplit(cursor + 1, j + 1) || matchesMerge(cursor + 1, j + 1))
         if (canConfirmWrongWord) {
             statuses[cursor] = WordFeedback(WordStatus.WRONG_WORD, reference[cursor], heard[j])
             cursor++
             j++
             pendingAttempt = null
+            unmatchedAtCursor.clear()
             continue
         }
 
-        // 7. Confirmed 2-word skip: require 3 consecutive matching words right after the 2 skipped words.
-        val canConfirmDoubleSkip = cursor + 4 < n && consecutiveMatches(cursor + 2, j, needed = 3)
-        if (canConfirmDoubleSkip) {
-            statuses[cursor] = WordFeedback(WordStatus.MISSING, reference[cursor], null)
-            statuses[cursor + 1] = WordFeedback(WordStatus.MISSING, reference[cursor + 1], null)
-            cursor += 2
+        // 7. Bounded local resync (deadlock breaker): if 2..6 words ahead has a strong anchor of
+        //    at least 2 consecutive matching words (with strict first match), advance past the
+        //    garbled/skipped span instead of staying permanently stuck on one bad mic word.
+        val maxLookahead = minOf(6, n - cursor - 2)
+        var resyncDelta = -1
+        for (delta in 2..maxLookahead) {
+            val needed = if (delta <= 3) 2 else 3
+            if (cursor + delta + needed <= n && consecutiveAnchor(cursor + delta, j, needed = needed, strictFirst = true)) {
+                resyncDelta = delta
+                break
+            }
+        }
+        if (resyncDelta > 0) {
+            for (k in 0 until resyncDelta) {
+                val idx = cursor + k
+                statuses[idx] = if (unmatchedAtCursor.isNotEmpty()) {
+                    WordFeedback(WordStatus.WRONG_WORD, reference[idx], unmatchedAtCursor.removeFirst())
+                } else {
+                    WordFeedback(WordStatus.MISSING, reference[idx], null)
+                }
+            }
+            cursor += resyncDelta
             pendingAttempt = null
+            unmatchedAtCursor.clear()
             continue
         }
 
-        // 8. Otherwise do NOT advance the cursor or guess ahead!
-        //    Record the non-trivial attempt so the UI can gently prompt "tekrar dene" on pause,
-        //    and move to the next heard token in case the user corrected themselves right after.
+        // 8. Do NOT guess ahead on an unconfirmed single token; record and wait.
         if (heardNorm[j].length >= 2) {
             pendingAttempt = heard[j]
+            if (unmatchedAtCursor.size < 6) unmatchedAtCursor.addLast(heard[j])
         }
         j++
     }
