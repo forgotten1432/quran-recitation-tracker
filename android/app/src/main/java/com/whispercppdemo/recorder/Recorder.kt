@@ -24,6 +24,11 @@ data class AudioSegmentEvent(
  *   or breaths), keeping inference fast (<100 ms) even across long multi-ayah recitations.
  * - Caps any uninterrupted breath at 14 s by splitting at the quietest recent frame.
  */
+data class RecorderConfig(
+    val pauseFrames: Int = 12,
+    val preferVoiceRecognition: Boolean = false,
+)
+
 class Recorder {
     private val scope: CoroutineScope = CoroutineScope(
         Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -31,13 +36,14 @@ class Recorder {
     private var thread: AudioRecordThread? = null
 
     suspend fun startRecording(
+        config: RecorderConfig = RecorderConfig(),
         onSegment: (AudioSegmentEvent) -> Unit,
         onLevel: (Float) -> Unit,
         onError: (Exception) -> Unit,
     ) = withContext(scope.coroutineContext) {
         thread?.stopRecording()
         thread?.join(500)
-        val newThread = AudioRecordThread(onSegment, onLevel, onError)
+        val newThread = AudioRecordThread(config, onSegment, onLevel, onError)
         thread = newThread
         newThread.start()
     }
@@ -51,6 +57,7 @@ class Recorder {
 }
 
 private class AudioRecordThread(
+    private val config: RecorderConfig,
     private val onSegment: (AudioSegmentEvent) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onError: (Exception) -> Unit,
@@ -60,10 +67,11 @@ private class AudioRecordThread(
 
     @SuppressLint("MissingPermission")
     private fun createAudioRecord(bufferSize: Int): AudioRecord {
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-        )
+        val sources = if (config.preferVoiceRecognition) {
+            intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+        } else {
+            intArrayOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        }
         for (source in sources) {
             val candidate = AudioRecord(
                 source,
@@ -98,7 +106,7 @@ private class AudioRecordThread(
             val readBuf = ShortArray(FRAME_SAMPLES)
             var active = FloatArray(SAMPLE_RATE * 16)
             var activeLen = 0
-            val frameRmsHistory = ArrayDeque<Float>(160)
+            val frameRmsHistory = ArrayList<Float>(180)
 
             var noiseFloor = 0.006f
             var voicedFrames = 0
@@ -152,7 +160,7 @@ private class AudioRecordThread(
                 }
 
                 appendToActive(floatFrame, read)
-                frameRmsHistory.addLast(rms)
+                frameRmsHistory.add(rms)
 
                 if (isVoiced) {
                     voicedFrames++
@@ -170,7 +178,7 @@ private class AudioRecordThread(
                 }
 
                 // 1) Pause detected after meaningful speech -> finalize this utterance segment.
-                if (voicedFrames >= MIN_VOICED_FRAMES && silentFramesAfterVoice >= PAUSE_FRAMES) {
+                if (voicedFrames >= MIN_VOICED_FRAMES && silentFramesAfterVoice >= config.pauseFrames.coerceIn(6, 25)) {
                     onSegment(AudioSegmentEvent(active.copyOf(activeLen), isSegmentFinal = true))
                     activeLen = 0
                     frameRmsHistory.clear()
@@ -201,8 +209,9 @@ private class AudioRecordThread(
                         System.arraycopy(active, splitPoint, active, 0, tailSamples)
                     }
                     activeLen = tailSamples
-                    repeat(totalFrames - quietOffset) {
-                        if (frameRmsHistory.isNotEmpty()) frameRmsHistory.removeFirst()
+                    val dropCount = (totalFrames - quietOffset).coerceAtMost(frameRmsHistory.size)
+                    if (dropCount > 0) {
+                        frameRmsHistory.subList(0, dropCount).clear()
                     }
                     voicedFrames = minOf(voicedFrames, quietOffset)
                     silentFramesAfterVoice = 0

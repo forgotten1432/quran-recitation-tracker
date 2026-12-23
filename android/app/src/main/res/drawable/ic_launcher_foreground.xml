@@ -1,20 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#F7F7F3"
-        android:pathData="M54,37 C46,30 35,28 23,32 L23,74 C35,70 46,72 54,79 C62,72 73,70 85,74 L85,32 C73,28 62,30 54,37 Z" />
+    <!-- Subtle golden acoustic waves above the Mushaf -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,38 L54,78"
-        android:strokeWidth="2.5"
-        android:strokeColor="#B76E00" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M30,43 C38,41 45,43 49,46 M30,52 C38,50 45,52 49,55 M59,46 C65,43 72,41 78,43 M59,55 C65,52 72,50 78,52"
-        android:strokeWidth="2"
+        android:strokeColor="#E6B65A"
+        android:strokeWidth="2.4"
         android:strokeLineCap="round"
-        android:strokeColor="#B76E00" />
+        android:pathData="M43,31 C46,27.5 50,26 54,26 C58,26 62,27.5 65,31" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#99E6B65A"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M37,26 C42,21.5 48,19.5 54,19.5 C60,19.5 66,21.5 71,26" />
+    <path
+        android:fillColor="#E6B65A"
+        android:pathData="M54,32.5 m-2.3,0 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0" />
+
+    <!-- Gold book cover rim -->
+    <path
+        android:fillColor="#D4A143"
+        android:pathData="M24,41 C34,37.5 45,39.5 54,46 C63,39.5 74,37.5 84,41 L84,77 C74,73.5 63,75.5 54,82 C45,75.5 34,73.5 24,77 Z" />
+
+    <!-- Crisp ivory Mushaf pages -->
+    <path
+        android:fillColor="#FBF8F0"
+        android:pathData="M27,42 C36,39 46,40.8 54,46.8 C62,40.8 72,39 81,42 L81,73.8 C72,70.8 62,72.5 54,78.5 C46,72.5 36,70.8 27,73.8 Z" />
+
+    <!-- Center spine -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#B37D24"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M54,46.8 L54,78.5" />
+
+    <!-- Delicate calligraphy lines -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#146E52"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M33,49 C39,47.8 45,48.8 49,51.2 M33,56.5 C39,55.3 45,56.3 49,58.7 M33,64 C39,62.8 45,63.8 49,66.2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#146E52"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M59,51.2 C63,48.8 69,47.8 75,49 M59,58.7 C63,56.3 69,55.3 75,56.5 M59,66.2 C63,63.8 69,62.8 75,64" />
 </vector>

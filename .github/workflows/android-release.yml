@@ -1,4 +1,4 @@
-name: Android Release APK
+name: Android Release APK & AAB
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.0)"
+        description: "Release tag (e.g. v0.3.0)"
         required: true
-        default: "v0.2.0"
+        default: "v0.3.0"
 
 permissions:
   contents: write
@@ -35,33 +35,59 @@ jobs:
       - name: Download ONNX model and sherpa-onnx AAR
         run: python3 scripts/prepare_android_model.py
 
-      - name: Run unit tests and build Release APK
+      - name: Decode persistent Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/quran-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/quran-release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run unit tests and build signed Release APK + Play Store AAB
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :lib:testDebugUnitTest :app:assembleRelease --no-daemon
+          ./gradlew :lib:testDebugUnitTest :app:assembleRelease :app:bundleRelease --no-daemon
 
-      - name: Publish GitHub Release with APK
+      - name: Publish GitHub Release with APK, AAB, and update manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           APK=$(ls android/app/build/outputs/apk/release/quran-recitation-tracker-*.apk | head -n 1)
+          AAB_SRC="android/app/build/outputs/bundle/release/app-release.aab"
+          AAB_OUT="android/app/build/outputs/bundle/release/quran-recitation-tracker-${TAG}.aab"
+          cp "$AAB_SRC" "$AAB_OUT"
+
+          VERSION_NAME="${TAG#v}"
+          VERSION_CODE=$(grep -E "versionCode[[:space:]]+[0-9]+" android/app/build.gradle | head -n 1 | awk '{print $2}')
+          APK_NAME=$(basename "$APK")
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK_NAME}"
+
+          printf '{\n  "versionName": "%s",\n  "versionCode": %s,\n  "apkUrl": "%s",\n  "releaseUrl": "https://github.com/%s/releases/tag/%s",\n  "releaseNotes": "Yeni 3 sekmeli Kuran Ezber Studyosu, Amiri Mushaf hatti, 3 tema (Parsomen/Gece/Acik), uygulama ici guncelleme kontrolu ve kalici surum imzasi."\n}\n' \
+            "${VERSION_NAME}" "${VERSION_CODE}" "${APK_URL}" "${GITHUB_REPOSITORY}" "${TAG}" > /tmp/latest.json
+
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --clobber
+            gh release upload "$TAG" "$APK" "$AAB_OUT" /tmp/latest.json --clobber
           else
             printf '%s\n' \
-              "## Yenilikler (${TAG})" \
+              "## Kur’an Ezber Stüdyosu (${TAG})" \
               "" \
-              "- **Yeni çevrimdışı ASR motoru:** \`sherpa-onnx\` + \`Abdou/quran-asr-small\` (36 MB INT8 ONNX, MIT lisanslı). APK boyutu ~472 MB -> ~62 MB'a düştü; telefon mikrofonu doğruluğu ve tepki hızı büyük ölçüde arttı." \
-              "- **Akıllı Ezber Modu (Tarteel tarzı):** Seçilen sure ve ayet aralığındaki kelimeler sabit genişlikli kutucuklar halinde gizlenir; okudukça doğru kelimeler canlı açılır, yanlış kelimeler kırmızı (*Duyulan → Beklenen* ipucuyla), atlanan kelimeler turuncu vurgulanır." \
-              "- **Çoklu ayet takibi & otomatik kaydırma:** Seçili tüm ayet aralığı boyunca kesintisiz takip, tek kelime açan **İpucu** düğmesi, **Ezber / Mushaf** geçişi ve aranabilir 114 sure seçici eklendi." \
-              "- **Osmânî normalizasyon & Eûzü–Besmele desteği:** Osmânî işaretler, birleşik/ayrık yazımlar ve okuma başındaki isteğe bağlı Eûzü–Besmele doğru şekilde işlenir." \
+              "- **Modern 3 sekmeli arayüz:** Tilavet Stüdyosu, 114 Sure & Yer İmleri Kütüphanesi, Hafızlık İstatistikleri ve kapsamlı Ayarlar ekranı." \
+              "- **Gerçek Mushaf Hattı & 3 Tema:** Gömülü **Amiri** yazı tipi (22–38 sp canlı ayar) ve *Parşömen / Gece (AMOLED) / Açık* temalar." \
+              "- **Akıllı Takip & Ayarlar:** 3 çalışma modu (*Akıllı Ezber*, *İlk Kelime Açık*, *Açık Mushaf*), 3 hassasiyet seviyesi (*Esnek / Dengeli / Sıkı*), ayarlanabilir duraklama süresi, Samsung uyumlu birincil mikrofon, canlı 18 çubuklu ses dalgası, titreşim geri bildirimi ve oturum sonu özet/tekrar ekranı." \
+              "- **Kalıcı Sürüm İmzası & Uygulama İçi Güncelleme:** Artık tüm yeni sürümler aynı üretim anahtarıyla imzalanır (veri kaybetmeden üzerine güncellenir) ve Google Play için imzalı \`.aab\` App Bundle eklenir." \
               "" \
               "### Kurulum" \
-              "Android 8+ (\`arm64-v8a\`) cihazınıza ekteki APK dosyasını indirip kurabilirsiniz." \
+              "- **Telefona doğrudan kurulum:** \`${APK_NAME}\` dosyasını indirin *(v0.2.x kuruluysa ilk geçişte bir kez eski sürümü kaldırıp kurun; sonraki tüm güncellemeler otomatik üzerine kurulacaktır)*." \
+              "- **Google Play Console:** \`quran-recitation-tracker-${TAG}.aab\` dosyasını yükleyin." \
               > /tmp/release-notes.md
-            gh release create "$TAG" "$APK" \
-              --title "Kur’an Okuyuş Takipçisi $TAG" \
+            gh release create "$TAG" "$APK" "$AAB_OUT" /tmp/latest.json \
+              --title "Kur’an Ezber Stüdyosu ${TAG}" \
               --notes-file /tmp/release-notes.md
           fi

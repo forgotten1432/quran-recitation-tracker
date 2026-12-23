@@ -188,4 +188,16 @@ class RecitationCompareTest {
         assertTrue(result.isComplete)
         assertEquals(listOf(WordStatus.CORRECT, WordStatus.CORRECT), result.words.map { it.status })
     }
+
+    @Test
+    fun strictnessModesAdjustLocalTolerance() {
+        // 1-char slip on a 4-letter word (عظيم <-> لعظيم): rejected in STRICT, accepted in BALANCED & FLEXIBLE.
+        assertFalse(wordsMatchAtCursor("عَظِيمٌ", "لعظيم", MatchingStrictness.STRICT))
+        assertTrue(wordsMatchAtCursor("عَظِيمٌ", "لعظيم", MatchingStrictness.BALANCED))
+        assertTrue(wordsMatchAtCursor("عَظِيمٌ", "لعظيم", MatchingStrictness.FLEXIBLE))
+
+        // 2-char slip on a 5-letter word: accepted only in FLEXIBLE.
+        assertFalse(wordsMatchAtCursor("ٱلْمَغْضُوبِ", "المغطب", MatchingStrictness.STRICT))
+        assertTrue(wordsMatchAtCursor("ٱلْمَغْضُوبِ", "المغدب", MatchingStrictness.BALANCED))
+    }
 }

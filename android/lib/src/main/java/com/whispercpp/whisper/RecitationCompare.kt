@@ -4,6 +4,12 @@ import java.text.Normalizer
 
 enum class WordStatus { CORRECT, WRONG_WORD, MISSING, PENDING }
 
+enum class MatchingStrictness(val label: String, val subtitle: String) {
+    FLEXIBLE("Esnek", "Hızlı akış ve gürültülü ortamlar için toleranslı"),
+    BALANCED("Dengeli", "1 harf / fonetik yakınlık toleranslı (Önerilen)"),
+    STRICT("Sıkı", "Hafızlık sınavı için katı kelime doğrulaması"),
+}
+
 data class WordFeedback(
     val status: WordStatus,
     val reference: String,
@@ -193,7 +199,11 @@ fun wordsEquivalent(reference: String, heard: String): Boolean {
  * قلوبهم <-> كلوبهم, صراط <-> سراط, الضالين <-> الظالين) while still rejecting genuinely
  * different words.
  */
-fun wordsMatchAtCursor(reference: String, heard: String): Boolean {
+fun wordsMatchAtCursor(
+    reference: String,
+    heard: String,
+    strictness: MatchingStrictness = MatchingStrictness.BALANCED,
+): Boolean {
     if (wordsEquivalent(reference, heard)) return true
 
     val refVariants = normalizedVariants(reference)
@@ -205,23 +215,36 @@ fun wordsMatchAtCursor(reference: String, heard: String): Boolean {
             val minLen = minOf(r.length, h.length)
             val maxLen = maxOf(r.length, h.length)
 
-            // Exact match after phonetic folding for >= 3-letter words (e.g. صراط <-> سراط,
-            // قلوبهم <-> كلوبهم, الضالين <-> الظالين, عظيم <-> ازيم).
-            if (minLen >= 3 && phoneticFold(r) == phoneticFold(h)) return true
-
             // Special high-frequency Quranic boundary pair: لله <-> الله
             if ((r == "لله" && h == "الله") || (r == "الله" && h == "لله")) return true
+
+            if (strictness == MatchingStrictness.STRICT) {
+                // Strict mode: only allow phonetic-identical matches on >= 5-letter words.
+                if (minLen >= 5 && phoneticFold(r) == phoneticFold(h)) return true
+                continue
+            }
+
+            // Balanced & Flexible: phonetic-identical match on >= 3-letter words.
+            if (minLen >= 3 && phoneticFold(r) == phoneticFold(h)) return true
 
             // 1-char edit tolerance on >= 4-letter words (e.g. عظيم <-> لعظيم, عليهم <-> علهم).
             if (minLen >= 4 && maxLen - minLen <= 1 && charEditDistance(r, h) <= 1) return true
 
-            // Phonetic-folded 1-char edit tolerance on >= 5-letter words (e.g. المغضوب <-> المغدب).
+            // Phonetic-folded 1-char edit tolerance on >= 5-letter words.
             if (minLen >= 5 && maxLen - minLen <= 1 && charEditDistance(phoneticFold(r), phoneticFold(h)) <= 1) {
                 return true
             }
 
-            // 2-char edit tolerance only on long words (>= 7 letters, e.g. ءَأَنذَرْتَهُمْ / ٱلْمُفْلِحُونَ).
-            if (minLen >= 7 && maxLen - minLen <= 2 && charEditDistance(r, h) <= 2) return true
+            // 2-char edit tolerance on long words.
+            val longLen = if (strictness == MatchingStrictness.FLEXIBLE) 5 else 7
+            if (minLen >= longLen && maxLen - minLen <= 2 && charEditDistance(r, h) <= 2) return true
+
+            if (strictness == MatchingStrictness.FLEXIBLE &&
+                minLen >= 6 && maxLen - minLen <= 2 &&
+                charEditDistance(phoneticFold(r), phoneticFold(h)) <= 2
+            ) {
+                return true
+            }
         }
     }
     return false
@@ -300,6 +323,7 @@ fun alignRecitation(
     reference: List<String>,
     heardRaw: List<String>,
     final: Boolean = false,
+    strictness: MatchingStrictness = MatchingStrictness.BALANCED,
 ): RecitationAlignmentResult {
     val n = reference.size
     if (n == 0) {
@@ -317,7 +341,7 @@ fun alignRecitation(
 
     fun matchesLocal(rIdx: Int, hIdx: Int): Boolean {
         if (rIdx !in 0 until n || hIdx !in heard.indices) return false
-        return wordsMatchAtCursor(reference[rIdx], heard[hIdx])
+        return wordsMatchAtCursor(reference[rIdx], heard[hIdx], strictness)
     }
 
     fun matchesStrict(rIdx: Int, hIdx: Int): Boolean {
@@ -328,13 +352,13 @@ fun alignRecitation(
     fun matchesSplit(rIdx: Int, hIdx: Int): Boolean {
         if (rIdx !in 0 until n || hIdx + 1 >= heard.size) return false
         val combined = heardNorm[hIdx] + heardNorm[hIdx + 1]
-        return wordsMatchAtCursor(reference[rIdx], combined)
+        return wordsMatchAtCursor(reference[rIdx], combined, strictness)
     }
 
     fun matchesMerge(rIdx: Int, hIdx: Int): Boolean {
         if (rIdx + 1 >= n || hIdx !in heard.indices) return false
         val combined = refNorm[rIdx] + refNorm[rIdx + 1]
-        return wordsMatchAtCursor(combined, heard[hIdx])
+        return wordsMatchAtCursor(combined, heard[hIdx], strictness)
     }
 
     fun consecutiveAnchor(startR: Int, startH: Int, needed: Int, strictFirst: Boolean): Boolean {
@@ -364,7 +388,7 @@ fun alignRecitation(
     var pendingAttempt: String? = null
     // Buffer unmatched heard tokens at the current cursor so if we resync ahead we can distinguish
     // substituted/garbled words from genuinely skipped words.
-    val unmatchedAtCursor = ArrayDeque<String>()
+    val unmatchedAtCursor = ArrayList<String>(6)
 
     while (cursor < n && j < heard.size) {
         // 1. Direct match at current cursor (local phonetic/1-char tolerance).
@@ -412,7 +436,7 @@ fun alignRecitation(
             (final && cursor + 1 == n - 1 && matchesLocal(cursor + 1, j))
         if (canConfirmSingleSkip) {
             statuses[cursor] = if (unmatchedAtCursor.isNotEmpty()) {
-                WordFeedback(WordStatus.WRONG_WORD, reference[cursor], unmatchedAtCursor.removeFirst())
+                WordFeedback(WordStatus.WRONG_WORD, reference[cursor], unmatchedAtCursor.removeAt(0))
             } else {
                 WordFeedback(WordStatus.MISSING, reference[cursor], null)
             }
@@ -451,7 +475,7 @@ fun alignRecitation(
             for (k in 0 until resyncDelta) {
                 val idx = cursor + k
                 statuses[idx] = if (unmatchedAtCursor.isNotEmpty()) {
-                    WordFeedback(WordStatus.WRONG_WORD, reference[idx], unmatchedAtCursor.removeFirst())
+                    WordFeedback(WordStatus.WRONG_WORD, reference[idx], unmatchedAtCursor.removeAt(0))
                 } else {
                     WordFeedback(WordStatus.MISSING, reference[idx], null)
                 }
@@ -465,7 +489,7 @@ fun alignRecitation(
         // 8. Do NOT guess ahead on an unconfirmed single token; record and wait.
         if (heardNorm[j].length >= 2) {
             pendingAttempt = heard[j]
-            if (unmatchedAtCursor.size < 6) unmatchedAtCursor.addLast(heard[j])
+            if (unmatchedAtCursor.size < 6) unmatchedAtCursor.add(heard[j])
         }
         j++
     }

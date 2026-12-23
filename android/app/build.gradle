@@ -3,25 +3,41 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def updateFeedUrl = project.findProperty("UPDATE_FEED_URL")
+        ?: "https://api.github.com/repos/forgotten1432/quran-recitation-tracker/releases/latest"
+
 android {
     namespace 'com.whispercppdemo'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
         applicationId "com.abduresid.quranrecitation"
         minSdk 26
-        targetSdk 34
-        versionCode 6
-        versionName "0.2.2"
+        targetSdk 35
+        versionCode 7
+        versionName "0.3.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary true
         }
+        buildConfigField "String", "UPDATE_FEED_URL", "\"${updateFeedUrl}\""
     }
 
     androidResources {
         noCompress += ['onnx', 'txt']
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -35,8 +51,10 @@ android {
             ndk {
                 abiFilters 'arm64-v8a'
             }
-            signingConfig signingConfigs.debug
+            def hasReleaseSigning = signingConfigs.release.storeFile != null
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -50,6 +68,7 @@ android {
     }
     buildFeatures {
         compose true
+        buildConfig true
     }
     applicationVariants.all { variant ->
         variant.outputs.all {
@@ -60,6 +79,9 @@ android {
         kotlinCompilerExtensionVersion '1.5.0'
     }
     packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
         }
