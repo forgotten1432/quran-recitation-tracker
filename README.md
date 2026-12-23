@@ -21,22 +21,19 @@ Android için modelin uygulamaya gömüldüğü, internet ve sunucu istemeyen ye
 
 ### Android APK oluşturma
 
-Android Studio, Android SDK, NDK `26.1.10909125`, JDK 17 veya üstü ve Python 3.11+ gerekir. Model kaynak dosyası Git'e eklenmez; derleme öncesinde yerel olarak çevrilir.
+Android SDK (API 34), JDK 17 veya üstü ve Python 3.11+ gerekir (NDK/CMake gerekmez). Model dosyası ve `sherpa-onnx` AAR paketi Git'e eklenmez; derleme öncesinde tek komutla indirilir.
 
 ```bash
-git clone --recurse-submodules https://github.com/forgotten1432/quran-recitation-tracker.git
+git clone https://github.com/forgotten1432/quran-recitation-tracker.git
 cd quran-recitation-tracker
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python scripts/prepare_android_model.py
+python3 scripts/prepare_android_model.py
 cd android
-./gradlew assembleDebug
+./gradlew :lib:testDebugUnitTest :app:assembleRelease
 ```
 
-Sürüm APK'sı: `android/app/build/outputs/apk/release/quran-recitation-tracker-v0.1.2.apk`. Uygulama Android 8+ ve 64 bit ARM telefonlar için derlenir. Model dosyası yaklaşık 465 MB'dır; release APK yaklaşık 472 MB olur. İlk açılışta model cihaz belleğine yüklenir. 6 GB veya üzeri RAM önerilir. Uygulama tam harekeli Tanzil metnini ve ASR modelini cihazda tutar; ses sunucuya gönderilmez.
+Sürüm APK'sı: `android/app/build/outputs/apk/release/quran-recitation-tracker-v0.2.0.apk`. Uygulama Android 8+ ve 64 bit ARM telefonlar için derlenir (`arm64-v8a`). Gömülü `Abdou/quran-asr-small` INT8 ONNX modeli (MIT lisanslı) ~36 MB'dır; release APK yaklaşık **62 MB** olur. Uygulama tam harekeli Tanzil metnini ve ASR modelini cihazda tutar; ses sunucuya gönderilmez.
 
-Ezber modu ayet metnini ve tanınan Arapça transkripti ekranda göstermez; yalnızca okuma ve kelime/hareke farkı sayılarını verir. Sure ve ayet aralığını seç, mikrofon iznini ver. Okurken uygulama yaklaşık her 3 saniyede bir o ana kadar biriken sesi yeniden çözümler ve sonuç sayaçlarını günceller. Durdurunca son bir tam karşılaştırma yapılır ve henüz okunmayan kelimeler atlama olarak işaretlenir. Bu, düşük gecikmeli fonem akışı değildir: Whisper her güncellemede sesin başından itibaren yeniden çözümleme yapar, bu nedenle telefonun hızına göre uyarılar birkaç saniye gecikebilir ve geçici ASR hataları sayıları kısa süreli değiştirebilir. Tanıma sonucu model tahminidir; farklı okuyuşlarda yanlış sonuçlar oluşabilir. Tecvid, mahreç veya akustik puanlama yapılmaz.
+**Akıllı Ezber Modu** seçilen sure ve ayet aralığındaki kelimeleri sabit genişlikli kutucuklar halinde gizler; sen okudukça doğru kelimeler canlı olarak açılır, atlanan veya yanlış okunan kelimeler anında vurgulanır ve aktif ayete otomatik kaydırılır. Takıldığında **İpucu** düğmesiyle veya gizli kelimeye dokunarak tek kelime açabilir, üst çubuktan açık **Mushaf** görünümüne geçebilirsin. Okuma başında isteğe bağlı Eûzü–Besmele söylenmesi desteklenir. Not: Model kelime/harf düzeyinde (Osmânî imlâ) yüksek doğrulukla takip yapar; hareke, tecvid veya mahreç değerlendirmesi yapmaz.
 
 `http://127.0.0.1:8000` yalnızca sunucunun çalıştığı bilgisayarda erişilir. Telefonda kullanmak için bu uygulamayı HTTPS sağlayan bir sunucuda yayınlayın ve o HTTPS adresini telefonda açın. Telefon ile bilgisayar arasındaki düz HTTP bağlantısı mikrofon izni vermez.
 

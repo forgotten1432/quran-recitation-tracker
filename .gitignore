@@ -8,3 +8,5 @@ android/app/build/
 android/lib/build/
 android/app/src/main/assets/models/*.bin
 android/app/src/main/assets/models/*.gguf
+android/app/src/main/assets/models/*.onnx
+android/app/libs/*.aar

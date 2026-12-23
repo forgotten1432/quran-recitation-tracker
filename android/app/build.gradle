@@ -11,34 +11,30 @@ android {
         applicationId "com.abduresid.quranrecitation"
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName "0.1.2"
+        versionCode 4
+        versionName "0.2.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary true
         }
-
     }
 
     androidResources {
-        noCompress += ['bin']
+        noCompress += ['onnx', 'txt']
     }
 
     buildTypes {
         debug {
-            externalNativeBuild {
-                cmake {
-                    // When the AGP build type is Debug, the native (NDK/CMake) build does not run
-                    // compiler optimizations by default, causing a critical performance issue.
-                    // We force CMAKE_BUILD_TYPE to Release here so native code stays optimized
-                    // even in Debug AGP builds.
-                    arguments "-DCMAKE_BUILD_TYPE=Release"
-                }
+            ndk {
+                abiFilters 'arm64-v8a', 'x86_64'
             }
         }
 
         release {
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
             signingConfig signingConfigs.debug
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -63,10 +59,16 @@ android {
     composeOptions {
         kotlinCompilerExtensionVersion '1.5.0'
     }
+    packaging {
+        resources {
+            excludes += '/META-INF/{AL2.0,LGPL2.1}'
+        }
+    }
 }
 
 dependencies {
     implementation project(':lib')
+    implementation files('libs/sherpa-onnx-2.0.4.aar')
     implementation 'androidx.activity:activity-compose:1.7.2'
     implementation 'androidx.compose.material:material-icons-extended:1.5.0'
     implementation 'androidx.compose.material3:material3:1.1.1'

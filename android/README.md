@@ -1,11 +1,20 @@
-# Android app
+# Android App (v0.2.0)
 
-This is the offline Android client for Quran Recitation Tracker. While one selected ayah is being read, it sends the accumulated microphone audio to the Quran-tuned Arabic Whisper model about every three seconds and updates the word/tashkeel comparison against the bundled Tanzil text. Stopping performs one final comparison and marks any remaining words as skipped.
+Offline Android client for Quran Recitation Tracker powered by **sherpa-onnx** and **Abdou/quran-asr-small** (33M Conformer-CTC INT8 ONNX, ~35 MB, MIT license).
 
-See the repository README for setup and build instructions. Generate the model asset with `python scripts/prepare_android_model.py` before building. The large model file is intentionally gitignored; the release APK contains it.
+## Key Features
+- **Fast on-device ASR**: Runs fully offline on CPU in tens of milliseconds using `sherpa-onnx` (`model.int8.onnx` + `tokens.txt`), trained on 36 Hafs reciters and 283 hours of ordinary phone recordings (`tarteel-ai/tlog`).
+- **Tarteel-style Smart Memorization Mode (Akıllı Ezber Modu)**: Words stay hidden as fixed-width pills and reveal as you recite across the entire selected ayah range, with automatic scrolling, one-tap word hints (`İpucu`), and a toggle to switch to open Mushaf mode.
+- **Uthmani Normalization & Live Alignment**: Strips Tanzil's prepended Basmala from Ayah 1 (surahs 2..114), ignores optional leading Isti'adha/Basmala, handles Uthmani rasm variants and compound splits, and tracks progress monotonically without jumping ahead on repeated phrases.
 
-This is near-live partial recognition, not token-by-token streaming: Whisper reprocesses the audio from the start at each update, so feedback latency depends on the phone and temporary ASR errors can change the counts. The recognizer returns an estimate. It does not evaluate tajweed, makhraj, or recitation timing.
+## Build Instructions
 
-In v0.1.2, a wrong word is counted once as a replacement error instead of twice as both a skipped and an extra word. During live tracking, unrecited trailing words remain pending; only after stopping are they reported as omissions.
+Requires JDK 17+ and Android SDK (API 34). No NDK or CMake build is required.
 
-The memorization screen hides both the reference ayah and the recognized Arabic transcript. It shows only progress and word/haraka difference counts; reference text remains internal for comparison.
+```bash
+python3 scripts/prepare_android_model.py
+cd android
+./gradlew :lib:testDebugUnitTest :app:assembleRelease
+```
+
+The release APK is written to `android/app/build/outputs/apk/release/quran-recitation-tracker-v0.2.0.apk`.

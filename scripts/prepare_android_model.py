@@ -1,86 +1,74 @@
-"""Export the Quran-tuned Hugging Face Whisper checkpoint for Android/whisper.cpp.
+"""Download the offline Quran ONNX ASR model and sherpa-onnx Android AAR.
 
-The upstream converter serializes Hugging Face fine-tuned Whisper weights as
-FP16 GGML. We supply its mel-filter asset from the exact checkpoint processor
-so the export does not depend on a separately downloaded Whisper package.
+Fetches:
+- Abdou/quran-asr-small (`model.int8.onnx`, `tokens.txt`, `LICENSE`) from Hugging Face (MIT)
+- `sherpa-onnx-static-link-onnxruntime-2.0.4.aar` from k2-fsa/sherpa-onnx releases
 """
 from __future__ import annotations
 
 import argparse
-import os
-import subprocess
-import sys
-import tempfile
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_ID = "NightPrince/stt-arabic-whisper-finetuned-diactires"
-MODEL_REVISION = "4590ee2d9dff78fa8b6ee411c05aaa2360a26526"
-CONVERTER = ROOT / "native" / "whisper.cpp" / "models" / "convert-h5-to-ggml.py"
-OUTPUT_DIR = ROOT / "android" / "app" / "src" / "main" / "assets" / "models"
+ASSETS_DIR = ROOT / "android" / "app" / "src" / "main" / "assets"
+MODELS_DIR = ASSETS_DIR / "models"
+LIBS_DIR = ROOT / "android" / "app" / "libs"
+
+MODEL_REPO = "Abdou/quran-asr-small"
+SHERPA_VERSION = "2.0.4"
+
+ARTIFACTS = [
+    (
+        f"https://huggingface.co/{MODEL_REPO}/resolve/main/model.int8.onnx",
+        MODELS_DIR / "quran-asr-small.int8.onnx",
+        20_000_000,
+    ),
+    (
+        f"https://huggingface.co/{MODEL_REPO}/resolve/main/tokens.txt",
+        MODELS_DIR / "tokens.txt",
+        50,
+    ),
+    (
+        f"https://huggingface.co/{MODEL_REPO}/resolve/main/LICENSE",
+        ASSETS_DIR / "ASR_MODEL_LICENSE.txt",
+        100,
+    ),
+    (
+        f"https://github.com/k2-fsa/sherpa-onnx/releases/download/v{SHERPA_VERSION}/"
+        f"sherpa-onnx-static-link-onnxruntime-{SHERPA_VERSION}.aar",
+        LIBS_DIR / f"sherpa-onnx-{SHERPA_VERSION}.aar",
+        20_000_000,
+    ),
+]
 
 
-def find_local_checkpoint() -> Path | None:
-    snapshot_root = (
-        ROOT / "data" / "hf_cache" / "hub"
-        / "models--NightPrince--stt-arabic-whisper-finetuned-diactires"
-        / "snapshots"
-    )
-    pinned_snapshot = snapshot_root / MODEL_REVISION
-    if (pinned_snapshot / "model.safetensors").is_file():
-        return pinned_snapshot
-    return None
+def download_file(url: str, destination: Path, min_bytes: int, force: bool = False) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not force and destination.is_file() and destination.stat().st_size >= min_bytes:
+        print(f"Hazır (atlandı): {destination.relative_to(ROOT)} ({destination.stat().st_size / 1_000_000:.1f} MB)")
+        return
+
+    print(f"İndiriliyor: {url}")
+    req = urllib.request.Request(url, headers={"User-Agent": "quran-recitation-tracker"})
+    tmp_path = destination.with_suffix(destination.suffix + ".part")
+    with urllib.request.urlopen(req) as resp, tmp_path.open("wb") as out:
+        while chunk := resp.read(1024 * 1024):
+            out.write(chunk)
+    if tmp_path.stat().st_size < min_bytes:
+        tmp_path.unlink(missing_ok=True)
+        raise SystemExit(f"İndirilen dosya beklenenden küçük: {destination}")
+    tmp_path.replace(destination)
+    print(f"Tamamlandı: {destination.relative_to(ROOT)} ({destination.stat().st_size / 1_000_000:.1f} MB)")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", type=Path, help="Local Hugging Face model directory")
-    parser.add_argument("--output", type=Path, default=OUTPUT_DIR / "ggml-quran-f16.bin")
+    parser.add_argument("--force", action="store_true", help="Re-download existing files")
     args = parser.parse_args()
-
-    if not CONVERTER.is_file():
-        raise SystemExit("whisper.cpp eksik. Önce: git submodule update --init --recursive")
-
-    model_path = args.model or find_local_checkpoint()
-    env = os.environ.copy()
-    env.setdefault("HF_HOME", str(ROOT / "data" / "hf_cache"))
-
-    if model_path is None:
-        # Download once into the repository-local cache; the cache is gitignored.
-        from huggingface_hub import snapshot_download
-
-        model_path = Path(snapshot_download(MODEL_ID, revision=MODEL_REVISION, cache_dir=env["HF_HOME"]))
-
-    from transformers import AutoProcessor
-    import numpy as np
-
-    processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
-    mel_filters = np.asarray(processor.feature_extractor.mel_filters).T
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-
-    with tempfile.TemporaryDirectory(prefix="quran-whisper-export-") as temp_dir:
-        whisper_root = Path(temp_dir) / "whisper"
-        asset_dir = whisper_root / "whisper" / "assets"
-        asset_dir.mkdir(parents=True)
-        np.savez(asset_dir / "mel_filters.npz", mel_80=mel_filters)
-        subprocess.run(
-            [
-                sys.executable,
-                str(CONVERTER),
-                str(model_path),
-                str(whisper_root),
-                str(args.output.parent),
-            ],
-            check=True,
-            env=env,
-        )
-        generated = args.output.parent / "ggml-model.bin"
-        if not generated.is_file() or generated.stat().st_size < 100_000_000:
-            raise SystemExit("Model dışa aktarımı eksik veya beklenenden küçük.")
-        if generated != args.output:
-            generated.replace(args.output)
-
-    print(f"Android modeli hazır: {args.output} ({args.output.stat().st_size / 1_000_000:.0f} MB)")
+    for url, dest, min_bytes in ARTIFACTS:
+        download_file(url, dest, min_bytes, force=args.force)
+    print("Android çevrimdışı ASR varlıkları hazır.")
 
 
 if __name__ == "__main__":

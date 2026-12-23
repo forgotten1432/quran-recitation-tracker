@@ -3,28 +3,50 @@ package com.whispercppdemo.ui.main
 import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.whispercpp.whisper.WhisperContext
+import com.whispercpp.whisper.RecitationAlignmentResult
 import com.whispercpp.whisper.WordFeedback
-import com.whispercpp.whisper.compareQuranWords
+import com.whispercpp.whisper.WordStatus
+import com.whispercpp.whisper.alignRecitation
+import com.whispercpp.whisper.stripPrependedBasmala
+import com.whispercppdemo.asr.QuranRecognizer
+import com.whispercppdemo.recorder.AudioSegmentEvent
 import com.whispercppdemo.recorder.Recorder
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 
-data class QuranVerse(val surah: Int, val ayah: Int, val text: String) {
-    val words: List<String> get() = text.trim().split(Regex("\\s+")).filter(String::isNotBlank)
+data class QuranVerse(
+    val surah: Int,
+    val ayah: Int,
+    val text: String,
+) {
+    val words: List<String> = text.trim().split(Regex("\\s+")).filter(String::isNotBlank)
 }
 
-data class SurahInfo(val number: Int, val name: String, val ayahCount: Int)
+data class SurahInfo(
+    val number: Int,
+    val name: String,
+    val ayahCount: Int,
+)
+
+data class RangeWordSlot(
+    val globalIndex: Int,
+    val surah: Int,
+    val ayah: Int,
+    val wordIndexInAyah: Int,
+    val text: String,
+)
 
 private val surahNames = listOf(
     "Fâtiha", "Bakara", "Âl-i İmrân", "Nisâ", "Mâide", "En'âm", "A'râf", "Enfâl", "Tevbe", "Yûnus",
@@ -46,57 +68,79 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         private set
     var isRecording by mutableStateOf(false)
         private set
-    var isTranscribing by mutableStateOf(false)
-        private set
     var isStopping by mutableStateOf(false)
         private set
-    var status by mutableStateOf("Uygulama hazırlanıyor…")
+    var memorizationMode by mutableStateOf(true)
         private set
-    var transcript by mutableStateOf("")
+    var status by mutableStateOf("Çevrimdışı Kur’an modeli hazırlanıyor…")
         private set
-    var selectedSurah by mutableStateOf(1)
+    var audioLevel by mutableFloatStateOf(0f)
         private set
-    var startAyah by mutableStateOf(1)
-        private set
-    var endAyah by mutableStateOf(7)
-        private set
-    var currentAyah by mutableStateOf(1)
+    var lastHeardSnippet by mutableStateOf("")
         private set
 
-    val results = mutableStateMapOf<String, List<WordFeedback>>()
-    private val verses = mutableListOf<QuranVerse>()
+    var selectedSurah by mutableIntStateOf(1)
+        private set
+    var startAyah by mutableIntStateOf(1)
+        private set
+    var endAyah by mutableIntStateOf(7)
+        private set
+
+    var surahs by mutableStateOf<List<SurahInfo>>(emptyList())
+        private set
+    var selectedVerses by mutableStateOf<List<QuranVerse>>(emptyList())
+        private set
+    var rangeSlots by mutableStateOf<List<RangeWordSlot>>(emptyList())
+        private set
+    var alignment by mutableStateOf(
+        RecitationAlignmentResult(emptyList(), 0, 0, 0, 0, false)
+    )
+        private set
+    var revealedHints by mutableStateOf<Set<Int>>(emptySet())
+        private set
+
+    private val allVerses = mutableListOf<QuranVerse>()
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val recorder = Recorder()
-    private var whisper: WhisperContext? = null
-    private var audioUpdates: Channel<FloatArray>? = null
-    private var liveRecognitionJob: kotlinx.coroutines.Job? = null
-    private var activeVerse: QuranVerse? = null
+    private var recognizer: QuranRecognizer? = null
+    private var segmentChannel: Channel<AudioSegmentEvent>? = null
+    private var recognitionJob: Job? = null
 
-    val surahs: List<SurahInfo>
-        get() = (1..114).mapNotNull { number ->
-            val count = verses.asSequence().filter { it.surah == number }.maxOfOrNull { it.ayah } ?: return@mapNotNull null
-            SurahInfo(number, surahNames[number - 1], count)
+    private val committedWords = mutableListOf<String>()
+
+    val activeAyah: Int
+        get() {
+            if (rangeSlots.isEmpty()) return startAyah
+            val idx = alignment.cursorIndex.coerceIn(0, rangeSlots.lastIndex)
+            return rangeSlots[idx].ayah
         }
 
-    val selectedVerses: List<QuranVerse>
-        get() = verses.filter { it.surah == selectedSurah && it.ayah in startAyah..endAyah }
+    val activeAyahListIndex: Int
+        get() {
+            val ayah = activeAyah
+            return selectedVerses.indexOfFirst { it.ayah == ayah }.coerceAtLeast(0)
+        }
 
     init {
         viewModelScope.launch {
             try {
-                status = "Kur’an metni ve model yükleniyor…"
-                withContext(Dispatchers.IO) {
+                status = "Kur’an metni ve 35 MB çevrimdışı model yükleniyor…"
+                val loadedSurahs = withContext(Dispatchers.IO) {
                     loadQuran()
-                    whisper = WhisperContext.createContextFromAsset(
-                        getApplication<Application>().assets,
-                        "models/ggml-quran-f16.bin"
-                    )
+                    recognizer = QuranRecognizer.createFromAssets(getApplication<Application>().assets)
+                    (1..114).mapNotNull { number ->
+                        val count = allVerses.asSequence().filter { it.surah == number }.maxOfOrNull { it.ayah }
+                            ?: return@mapNotNull null
+                        SurahInfo(number, surahNames[number - 1], count)
+                    }
                 }
+                surahs = loadedSurahs
+                refreshSelectedRange()
                 modelReady = true
-                status = "Çevrimdışı hazır · Fâtiha 1. ayeti seçili"
+                status = "Çevrimdışı hazır · Fâtiha 1–7 seçili"
             } catch (error: Exception) {
                 Log.e(TAG, "Uygulama başlatılamadı", error)
-                status = "Hazırlık başarısız: ${error.localizedMessage ?: "Model veya Kur’an verisi açılamadı."}"
+                status = "Hazırlık başarısız: ${error.localizedMessage ?: "Model açılamadı."}"
             }
         }
     }
@@ -104,162 +148,246 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private fun loadQuran() {
         val json = getApplication<Application>().assets.open("quran.json").bufferedReader().use { it.readText() }
         val array = JSONArray(json)
+        allVerses.clear()
         for (index in 0 until array.length()) {
             val item = array.getJSONObject(index)
-            verses += QuranVerse(item.getInt("surah"), item.getInt("ayah"), item.getString("text"))
+            val surah = item.getInt("surah")
+            val ayah = item.getInt("ayah")
+            val cleanText = stripPrependedBasmala(surah, ayah, item.getString("text"))
+            allVerses += QuranVerse(surah, ayah, cleanText)
         }
-        check(verses.size == 6236) { "Kur’an verisi eksik: ${verses.size} ayet yüklendi." }
+        check(allVerses.size == 6236) { "Kur’an verisi eksik: ${allVerses.size} ayet yüklendi." }
+    }
+
+    private fun refreshSelectedRange() {
+        val verses = allVerses.filter { it.surah == selectedSurah && it.ayah in startAyah..endAyah }
+        selectedVerses = verses
+        val slots = ArrayList<RangeWordSlot>()
+        var globalIdx = 0
+        for (v in verses) {
+            v.words.forEachIndexed { wordIdx, word ->
+                slots += RangeWordSlot(globalIdx++, v.surah, v.ayah, wordIdx, word)
+            }
+        }
+        rangeSlots = slots
+        resetProgressOnly()
+    }
+
+    private fun resetProgressOnly() {
+        committedWords.clear()
+        revealedHints = emptySet()
+        lastHeardSnippet = ""
+        alignment = RecitationAlignmentResult(
+            words = rangeSlots.map { WordFeedback(WordStatus.PENDING, it.text, null) },
+            cursorIndex = 0,
+            matchedCount = 0,
+            wrongCount = 0,
+            missingCount = 0,
+            isComplete = false,
+        )
     }
 
     fun selectSurah(number: Int) {
+        if (isRecording) return
+        val info = surahs.firstOrNull { it.number == number } ?: return
         selectedSurah = number
         startAyah = 1
-        endAyah = minOf(7, surahs.firstOrNull { it.number == number }?.ayahCount ?: 1)
-        currentAyah = 1
-        transcript = ""
-        status = "${surahNames[number - 1]} suresi seçildi."
+        endAyah = minOf(7, info.ayahCount)
+        refreshSelectedRange()
+        status = "${info.name} ($startAyah–$endAyah) seçildi · okumaya hazır"
     }
 
-    fun updateStartAyah(value: Int) {
+    fun updateRange(newStart: Int, newEnd: Int) {
+        if (isRecording) return
         val maxAyah = surahs.firstOrNull { it.number == selectedSurah }?.ayahCount ?: 1
-        startAyah = value.coerceIn(1, maxAyah)
-        if (endAyah < startAyah) endAyah = startAyah
-        currentAyah = startAyah
+        val clampedStart = newStart.coerceIn(1, maxAyah)
+        val clampedEnd = newEnd.coerceIn(clampedStart, maxAyah)
+        if (clampedStart == startAyah && clampedEnd == endAyah) return
+        startAyah = clampedStart
+        endAyah = clampedEnd
+        refreshSelectedRange()
+        val surahName = surahs.firstOrNull { it.number == selectedSurah }?.name ?: "$selectedSurah. sure"
+        status = "$surahName ($startAyah–$endAyah) seçildi · ${rangeSlots.size} kelime"
     }
 
-    fun updateEndAyah(value: Int) {
-        val maxAyah = surahs.firstOrNull { it.number == selectedSurah }?.ayahCount ?: 1
-        endAyah = value.coerceIn(startAyah, maxAyah)
-        if (currentAyah !in startAyah..endAyah) currentAyah = startAyah
+    fun toggleMemorizationMode() {
+        memorizationMode = !memorizationMode
     }
 
-    fun selectCurrentAyah(ayah: Int) {
-        if (ayah in startAyah..endAyah) currentAyah = ayah
+    fun revealNextHint() {
+        if (rangeSlots.isEmpty()) return
+        val cursor = alignment.cursorIndex.coerceAtMost(rangeSlots.lastIndex)
+        revealedHints = revealedHints + cursor
+    }
+
+    fun toggleHintAt(globalIndex: Int) {
+        if (globalIndex !in rangeSlots.indices) return
+        val currentStatus = alignment.words.getOrNull(globalIndex)?.status
+        if (currentStatus != WordStatus.PENDING) return
+        revealedHints = if (globalIndex in revealedHints) {
+            revealedHints - globalIndex
+        } else {
+            revealedHints + globalIndex
+        }
+    }
+
+    fun resetRecitation() {
+        if (isRecording) return
+        resetProgressOnly()
+        status = "Sıfırlandı · okumaya başlayabilirsin"
     }
 
     fun toggleRecording() {
-        if (!modelReady) return
+        if (!modelReady || isStopping) return
         if (isRecording) {
             viewModelScope.launch { finishRecording() }
         } else {
-            viewModelScope.launch {
-                try {
-                    val verse = verses.firstOrNull { it.surah == selectedSurah && it.ayah == currentAyah }
-                    if (verse == null) {
-                        status = "Seçilen ayet bulunamadı."
-                        return@launch
-                    }
-                    activeVerse = verse
-                    results[verseKey(verse)] = verse.words.map { WordFeedback(com.whispercpp.whisper.WordStatus.PENDING, it, null) }
-                    transcript = ""
-                    val updates = Channel<FloatArray>(Channel.CONFLATED)
-                    audioUpdates = updates
-                    liveRecognitionJob = viewModelScope.launch {
-                        for (audio in updates) processAudioUpdate(verse, audio, final = false)
-                    }
-                    recorder.startRecording({ audio -> updates.trySend(audio) }) { error ->
+            startRecording()
+        }
+    }
+
+    private fun startRecording() {
+        if (rangeSlots.isEmpty()) {
+            status = "Geçerli bir ayet aralığı seç."
+            return
+        }
+        viewModelScope.launch {
+            try {
+                resetProgressOnly()
+                val referenceWords = rangeSlots.map { it.text }
+                val channel = Channel<AudioSegmentEvent>(Channel.UNLIMITED)
+                segmentChannel = channel
+
+                recognitionJob = viewModelScope.launch {
+                    processSegmentStream(channel, referenceWords)
+                }
+
+                recorder.startRecording(
+                    onSegment = { event -> channel.trySend(event) },
+                    onLevel = { level -> audioLevel = level },
+                    onError = { error ->
                         Log.e(TAG, "Mikrofon kaydı başarısız", error)
                         viewModelScope.launch {
                             isRecording = false
-                            audioUpdates?.close()
-                            audioUpdates = null
-                            liveRecognitionJob?.cancel()
-                            liveRecognitionJob = null
-                            isTranscribing = false
-                            status = error.localizedMessage ?: "Mikrofon kaydı başlatılamadı."
+                            audioLevel = 0f
+                            segmentChannel?.close()
+                            segmentChannel = null
+                            recognitionJob?.cancel()
+                            recognitionJob = null
+                            status = error.localizedMessage ?: "Mikrofon başlatılamadı."
                         }
-                    }
-                    isRecording = true
-                    status = "Canlı takip başladı · ayeti oku."
-                } catch (error: Exception) {
-                    Log.e(TAG, "Kayıt başlatılamadı", error)
-                    isRecording = false
-                    status = error.localizedMessage ?: "Mikrofon açılamadı."
+                    },
+                )
+                isRecording = true
+                status = "Dinliyor · okuyuşun canlı takip ediliyor"
+            } catch (error: Exception) {
+                Log.e(TAG, "Kayıt başlatılamadı", error)
+                isRecording = false
+                status = error.localizedMessage ?: "Mikrofon açılamadı."
+            }
+        }
+    }
+
+    private suspend fun processSegmentStream(
+        channel: Channel<AudioSegmentEvent>,
+        referenceWords: List<String>,
+    ) {
+        val rec = recognizer ?: return
+        for (incoming in channel) {
+            // Drain any stale non-final snapshots so live tracking always reflects the freshest audio,
+            // while never dropping finalized utterance segments.
+            var current = incoming
+            if (!current.isSegmentFinal) {
+                while (true) {
+                    val next = channel.tryReceive().getOrNull() ?: break
+                    current = next
+                    if (next.isSegmentFinal) break
                 }
             }
-        }
-    }
 
-    private suspend fun finishRecording() {
-        if (!isRecording) return
-        isStopping = true
-        status = "Son okuyuş kontrol ediliyor…"
-        try {
-            val audio = recorder.stopRecording()
-            isRecording = false
-            audioUpdates?.close()
-            audioUpdates = null
-            liveRecognitionJob?.join()
-            liveRecognitionJob = null
-            val verse = activeVerse
-            if (audio.isEmpty() || verse == null) {
-                status = "Ses kaydı alınamadı. Ayeti yeniden okuyabilirsin."
-                return
+            val spoken = try {
+                rec.transcribe(current.samples)
+            } catch (e: Exception) {
+                Log.e(TAG, "ASR hatası", e)
+                continue
             }
-            processAudioUpdate(verse, audio, final = true)
-        } catch (error: Exception) {
-            Log.e(TAG, "Okuyuş çözümlenemedi", error)
-            status = "Çözümleme başarısız: ${error.localizedMessage ?: "Bilinmeyen hata"}"
-        } finally {
-            isRecording = false
-            isTranscribing = false
-            isStopping = false
-            activeVerse = null
-        }
-    }
 
-    private suspend fun processAudioUpdate(verse: QuranVerse, audio: FloatArray, final: Boolean) {
-        if (audio.size < 16000 * 2) return
-        isTranscribing = true
-        if (isRecording) status = "Canlı okuyuş çözümleniyor…"
-        try {
-            val transcription = whisper?.transcribeData(audio, printTimestamp = false)
-            val spoken = transcription?.text.orEmpty().replace(Regex("\\s+"), " ").trim()
-            if (spoken.isBlank() || (transcription?.noSpeechProbability ?: 1f) >= 0.6f) return
-            transcript = spoken
-            val feedback = compareQuranWords(verse.words, spoken.split(Regex("\\s+")), markUnheardTailMissing = final)
-            results[verseKey(verse)] = feedback
-            val foundHaraka = feedback.any { it.status == com.whispercpp.whisper.WordStatus.HARAKA_ERROR }
-            val foundWordError = feedback.any {
-                it.status == com.whispercpp.whisper.WordStatus.MISSING ||
-                    it.status == com.whispercpp.whisper.WordStatus.EXTRA ||
-                    it.status == com.whispercpp.whisper.WordStatus.WRONG_WORD
+            val segmentWords = spoken.split(Regex("\\s+")).filter(String::isNotBlank)
+            if (current.isSegmentFinal) {
+                if (segmentWords.isNotEmpty()) {
+                    committedWords.addAll(segmentWords)
+                }
             }
+
+            val combined = if (current.isSegmentFinal) {
+                committedWords.toList()
+            } else {
+                committedWords + segmentWords
+            }
+
+            if (combined.isEmpty()) continue
+            lastHeardSnippet = combined.takeLast(6).joinToString(" ")
+
+            val updated = alignRecitation(referenceWords, combined, final = false)
+            alignment = updated
+
             status = when {
-                final && !foundHaraka && !foundWordError -> "Ayet tamamlandı · okuyuş doğru görünüyor."
-                foundHaraka -> "Hareke farkı algılandı · turuncu işaretli kelimeyi kontrol et."
-                foundWordError -> "Kelime farkı algılandı · kırmızı işaretleri kontrol et."
-                final -> "Ayet karşılaştırıldı · sonuç ses tanıma tahminidir."
-                else -> "Canlı takip · okudukça metin güncelleniyor."
+                updated.isComplete -> "Mâşâallah! Seçili aralık eksiksiz tamamlandı."
+                updated.wrongCount > 0 -> "Farklı kelime algılandı · kırmızı işareti kontrol et"
+                updated.missingCount > 0 -> "Atlanan kelime var · turuncu işareti kontrol et"
+                else -> "Canlı takip · ${activeAyah}. ayet (${updated.matchedCount}/${referenceWords.size})"
             }
-        } catch (error: Exception) {
-            Log.e(TAG, "Canlı okuyuş çözümlenemedi", error)
-            if (isRecording) status = "Canlı çözümleme sürüyor; ses kaydı devam ediyor."
-        } finally {
-            isTranscribing = false
+
+            if (updated.isComplete && isRecording) {
+                viewModelScope.launch { finishRecording(autoCompleted = true) }
+            }
         }
     }
 
-    fun feedbackFor(verse: QuranVerse): List<WordFeedback> = results[verseKey(verse)].orEmpty()
+    private suspend fun finishRecording(autoCompleted: Boolean = false) {
+        if (!isRecording || isStopping) return
+        isStopping = true
+        if (!autoCompleted) status = "Son kelimeler tamamlanıyor…"
+        try {
+            recorder.stopRecording()
+            isRecording = false
+            audioLevel = 0f
+            segmentChannel?.close()
+            segmentChannel = null
+            recognitionJob?.join()
+            recognitionJob = null
 
-    fun retryCurrentAyah() {
-        results.remove("$selectedSurah:$currentAyah")
-        transcript = ""
-        status = "${currentAyah}. ayeti yeniden okuyabilirsin."
+            val referenceWords = rangeSlots.map { it.text }
+            val finalAlignment = alignRecitation(referenceWords, committedWords.toList(), final = true)
+            alignment = finalAlignment
+
+            status = when {
+                committedWords.isEmpty() -> "Ses algılanmadı. Mikrofona yakın okuyup tekrar dene."
+                finalAlignment.isComplete -> "Mâşâallah! Tüm aralık (${finalAlignment.matchedCount} kelime) doğru okundu."
+                finalAlignment.wrongCount > 0 || finalAlignment.missingCount > 0 ->
+                    "Tamamlandı · ${finalAlignment.matchedCount} doğru, ${finalAlignment.wrongCount} hatalı, ${finalAlignment.missingCount} atlama"
+                else -> "Durduruldu · ${finalAlignment.matchedCount}/${referenceWords.size} kelime okundu"
+            }
+        } catch (error: Exception) {
+            Log.e(TAG, "Kayıt sonlandırma hatası", error)
+            status = "Sonlandırma hatası: ${error.localizedMessage ?: "Bilinmeyen hata"}"
+        } finally {
+            isRecording = false
+            isStopping = false
+            audioLevel = 0f
+        }
     }
-
-    private fun verseKey(verse: QuranVerse) = "${verse.surah}:${verse.ayah}"
 
     override fun onCleared() {
         cleanupScope.launch {
             runCatching { recorder.stopRecording() }
-            whisper?.release()
-            whisper = null
+            runCatching { recognizer?.release() }
+            recognizer = null
         }
         super.onCleared()
     }
 
     companion object {
-        private const val TAG = "QuranRecitation"
+        private const val TAG = "QuranTrackerVM"
     }
 }
